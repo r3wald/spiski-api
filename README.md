@@ -158,6 +158,8 @@ Authorization: Bearer <ADMIN_TOKEN>
 
 Das Token liegt nur im `sessionStorage` des Tabs (weg mit dem Schließen, „Abmelden“ löscht es sofort), nie in einem Cookie und nie in der URL (`?token=…` wird **bewusst nicht akzeptiert**: URLs landen in Server-Logs, im Browserverlauf und im Referer). Gegen XSS schützt eine strenge Content-Security-Policy auf `/admin/*` (nur eigene Skripte und Styles, kein Inline-Code, keine fremden Ressourcen, `connect-src 'self'`); Nutzertexte setzt Vue ausschließlich als Text, nie als HTML. Eine Header-Erweiterung wie *ModHeader* funktioniert weiterhin; dann entfällt die Anmeldung (URL-Filter auf die eigene Domain setzen, sonst geht das Token an jede Website).
 
+Kommt schon der **Aufruf der Seite** mit `Authorization: Bearer <token>` (Header-Erweiterung, die nur Seitenaufrufe ergänzt, oder ein vorgeschalteter Proxy), übernimmt die Oberfläche dieses Token und fragt nicht nach. JavaScript kann die Header des Seitenaufrufs nicht lesen; Caddy rendert `index.html` deshalb als Template (`templates`, nur `text/html`) und schreibt den Header HTML-escaped in das Meta-Tag `spiski-admin-authorization`. Die App liest es beim Start, entfernt das Tag und hält das Token nur im Speicher (beim Neuladen bringt der Header es wieder mit). Weil die Antwort das Token enthalten kann, liefert Caddy `/admin/*` mit `Cache-Control: no-store` und `Vary: Authorization`. Ist das Token falsch, erscheint wie gewohnt die Anmeldung.
+
 Per Kommandozeile:
 
 ```bash

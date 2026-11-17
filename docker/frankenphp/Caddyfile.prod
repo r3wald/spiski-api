@@ -94,6 +94,11 @@
 	# von /v1/admin. Pfade ohne Datei (/admin/lists/…) liefern index.html, den
 	# Rest routet die App. Strenge CSP: nur eigene Skripte und Styles, kein Inline,
 	# keine fremden Ressourcen – schuetzt das Token im sessionStorage vor XSS.
+	# Kommt der Seitenaufruf schon mit `Authorization: Bearer …` (Header-Erweiterung,
+	# vorgeschalteter Proxy), uebernimmt die App dieses Token, statt danach zu fragen:
+	# `templates` schreibt den Header HTML-escaped in ein Meta-Tag der index.html
+	# (nur text/html; Skripte, Styles und SVG bleiben unangetastet). Deshalb no-store
+	# und Vary: Die Antwort kann das Token enthalten und darf in keinen Cache.
 	redir /admin /admin/
 	handle /admin/* {
 		try_files {path} /admin/index.html
@@ -101,7 +106,11 @@
 			Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 			Referrer-Policy "no-referrer"
 			X-Robots-Tag "noindex, nofollow"
-			Cache-Control "no-cache"
+			Cache-Control "no-store"
+			Vary "Authorization"
+		}
+		templates {
+			mime text/html
 		}
 		file_server
 	}

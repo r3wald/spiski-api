@@ -6,6 +6,8 @@
     <meta name="robots" content="noindex, nofollow">
     <meta name="referrer" content="no-referrer">
     <meta name="color-scheme" content="light dark">
+    <!-- Caddy setzt hier den Authorization-Header des Seitenaufrufs ein (templates), src/authorization.ts liest ihn. -->
+    <meta name="spiski-admin-authorization" content='{{.Req.Header.Get "Authorization" | html}}'>
     <link rel="icon" href="/admin/favicon.svg" type="image/svg+xml">
     <title>spiski Admin</title>
   </head>

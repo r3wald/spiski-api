@@ -1,10 +1,14 @@
 import { reactive } from 'vue'
+import { takePageToken } from './authorization'
 
 /**
  * Zugriff auf /v1/admin. Das Admin-Token geht bei jedem Request im Header
- * `Authorization: Bearer` mit, nie in der URL. Es liegt nur im sessionStorage dieses
- * Tabs und ist mit dem Schliessen weg. Ohne gespeichertes Token geht der Request ohne
- * Header raus: Eine Header-Erweiterung (ModHeader o. ae.) kann ihn dann ergaenzen.
+ * `Authorization: Bearer` mit, nie in der URL. Herkunft, in dieser Reihenfolge:
+ * 1. der `Authorization`-Header, mit dem die Seite selbst abgerufen wurde (siehe
+ *    authorization.ts) – dann fragt die App gar nicht erst nach;
+ * 2. das sessionStorage dieses Tabs (aus der Anmeldung, weg mit dem Schliessen).
+ * Ohne Token geht der Request ohne Header raus: Eine Header-Erweiterung (ModHeader
+ * o. ae.) kann ihn dann ergaenzen.
  */
 
 export type EncryptionState = 'plaintext' | 'migrating' | 'encrypted'
@@ -86,7 +90,9 @@ function readStoredToken(): string | null {
 }
 
 export const auth = reactive({
-  token: readStoredToken(),
+  // Kam schon der Seitenaufruf mit `Authorization: Bearer …`, gilt dieses Token
+  // (nur im Speicher; beim Neuladen bringt der Header es wieder mit).
+  token: takePageToken() ?? readStoredToken(),
   /** true, sobald die API 401 meldet: die App zeigt dann die Anmeldung. */
   required: false,
 })
