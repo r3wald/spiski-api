@@ -4,8 +4,13 @@ nelmio_api_doc:
         info:
             title: Spiski Sync API
             description: |
-                Synchronisiert Einkaufslisten und Artikel der Spiski-App zwischen
-                Geraeten desselben Nutzers. Es gibt keinen klassischen Account:
+                Synchronisiert die Listen der Spiski-App und ihre Eintraege zwischen
+                Geraeten desselben Nutzers: Einkaufslisten, Todo-Listen, Checklisten
+                und jede andere Liste. Der Server unterscheidet sie nicht. Aus der
+                Anfangszeit heissen die Zeilen einer Liste im Protokoll "items" und
+                in dieser Beschreibung "Artikel"; gemeint ist jeder Eintrag.
+
+                Es gibt keinen klassischen Account:
                 die Authentifizierung erfolgt ueber eine client-generierte
                 Account-UUID als Bearer-Token.
 

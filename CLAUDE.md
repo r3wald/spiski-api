@@ -2,7 +2,11 @@
 
 ## 1. Ziel
 
-Ein reines API-Backend, das die lokalen Daten der Spiski-App (Einkaufslisten und Artikel) zwischen mehreren Geräten desselben Nutzers synchronisiert. Kein klassischer Account: Jede App-Installation erzeugt eine zufällige UUID, die gegenüber dem Backend als alleiniger Identitätsnachweis dient. Es werden keine weiteren personenbezogenen Daten (Name, E-Mail, o. ä.) gespeichert.
+Ein reines API-Backend, das die lokalen Daten der Spiski-App (Listen und ihre Einträge) zwischen mehreren Geräten desselben Nutzers synchronisiert.
+
+**Listen aller Art.** Die App ist keine reine Einkaufslisten-App: Sie verwaltet Einkaufslisten, Todo-Listen, Checklisten und jede andere Liste, deren Einträge man abhakt. Der Server unterscheidet diese Arten nicht und kennt keine Fachlogik dafür; Menge und Einheit sind optionale Felder eines Eintrags. **Begriffe:** Aus der Anfangszeit als Einkaufslisten-App heißen die Tabellen und Klassen `shopping_list`/`ShoppingList` und `shopping_item`/`ShoppingItem`, das Protokoll spricht von `lists` und `items`, und dieses Dokument von „Artikeln“. Gemeint ist immer ein **Eintrag** einer Liste, gleich welcher Art. Texte für Nutzer (App, Webseiten, Datenschutzerklärung) sagen „Liste“ und „Eintrag“, nie „Einkaufsliste“ oder „Artikel“.
+
+Kein klassischer Account: Jede App-Installation erzeugt eine zufällige UUID, die gegenüber dem Backend als alleiniger Identitätsnachweis dient. Es werden keine weiteren personenbezogenen Daten (Name, E-Mail, o. ä.) gespeichert.
 
 ## 2. Rahmenbedingungen (Entscheidungen)
 

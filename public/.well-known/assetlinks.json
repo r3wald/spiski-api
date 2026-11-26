@@ -1,28 +1,31 @@
 [
-  {
-    "relation": [
-      "delegate_permission/common.handle_all_urls"
-    ],
-    "target": {
-      "namespace": "android_app",
-      "package_name": "net.r3wald.spiski",
-      "sha256_cert_fingerprints": [
-        "E1:51:E9:85:7C:3B:8E:79:B2:20:DE:6D:19:C1:68:76:B1:E8:14:BF:5D:6F:59:9B:7A:FB:03:BE:B6:D8:42:10",
-        "83:8D:76:7C:63:A5:94:9A:AA:77:A1:76:9B:85:9D:22:AE:8E:E5:D4:6F:9D:19:CB:0A:ED:77:E5:BC:A8:E5:37",
-        "60:7B:BA:5C:1A:72:64:66:AD:95:BF:A0:AE:9D:35:D6:06:4F:38:FC:9A:D9:23:53:61:E4:52:4F:57:8A:DD:11"
-      ]
+    {
+        "relation": [
+            "delegate_permission/common.handle_all_urls",
+            "delegate_permission/common.get_login_creds"
+        ],
+        "target": {
+            "namespace": "android_app",
+            "package_name": "net.r3wald.spiski",
+            "sha256_cert_fingerprints": [
+                "E1:51:E9:85:7C:3B:8E:79:B2:20:DE:6D:19:C1:68:76:B1:E8:14:BF:5D:6F:59:9B:7A:FB:03:BE:B6:D8:42:10",
+                "83:8D:76:7C:63:A5:94:9A:AA:77:A1:76:9B:85:9D:22:AE:8E:E5:D4:6F:9D:19:CB:0A:ED:77:E5:BC:A8:E5:37",
+                "60:7B:BA:5C:1A:72:64:66:AD:95:BF:A0:AE:9D:35:D6:06:4F:38:FC:9A:D9:23:53:61:E4:52:4F:57:8A:DD:11",
+                "C4:EC:D5:C8:04:C2:EF:4D:8F:D2:C3:EC:40:22:78:30:E0:1F:2D:D5:9B:D8:1F:64:9D:F6:25:E6:31:7C:19:B0",
+                "D3:88:C7:6B:29:FB:B6:30:E7:B3:6C:8F:AC:F6:91:AE:77:A4:C0:EF:31:D5:BF:69:3B:AF:21:84:5E:AE:3D:C7"
+            ]
+        }
+    },
+    {
+        "relation": [
+            "delegate_permission/common.handle_all_urls"
+        ],
+        "target": {
+            "namespace": "android_app",
+            "package_name": "net.r3wald.spiski.dev",
+            "sha256_cert_fingerprints": [
+                "91:84:B4:08:E9:62:BF:85:2B:DD:1C:6C:80:37:6D:10:0F:18:5B:AA:08:FB:A1:08:8C:35:DC:3E:66:77:10:38"
+            ]
+        }
     }
-  },
-  {
-    "relation": [
-      "delegate_permission/common.handle_all_urls"
-    ],
-    "target": {
-      "namespace": "android_app",
-      "package_name": "net.r3wald.spiski.dev",
-      "sha256_cert_fingerprints": [
-        "91:84:B4:08:E9:62:BF:85:2B:DD:1C:6C:80:37:6D:10:0F:18:5B:AA:08:FB:A1:08:8C:35:DC:3E:66:77:10:38"
-      ]
-    }
-  }
 ]
