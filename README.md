@@ -1,6 +1,6 @@
 # Spiski Sync API
 
-Backend zur Synchronisierung der Einkaufslisten und Artikel der Spiski-App zwischen mehreren Geräten desselben Nutzers.
+Backend zur Synchronisierung der Listen der Spiski-App und ihrer Einträge zwischen mehreren Geräten desselben Nutzers. Die App verwaltet Listen aller Art (Einkaufslisten, Todo-Listen, Checklisten …); der Server unterscheidet sie nicht.
 
 Das fachliche Konzept – Datenmodell, Sync-Protokoll, Konfliktauflösung, Sicherheits- und Datenschutzentscheidungen – steht in [CLAUDE.md](CLAUDE.md). Diese Datei beschreibt nur den Betrieb.
 
