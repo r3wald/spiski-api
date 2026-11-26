@@ -199,7 +199,7 @@ Vergleich der eingehenden Zeile mit dem Serverstand derselben `id`:
 
 Die implizite User-Anlage bedeutet, dass jeder Request mit beliebiger valider UUID eine Zeile erzeugt. Ohne Gegenmaßnahmen lässt sich die Datenbank damit trivial fluten:
 
-- **Rate Limiting** (Symfony RateLimiter): 60 Sync-Requests/Minute pro `accountId`; zusätzlich pro IP eine Obergrenze für die Anlage *neuer* `accountId`s (z. B. 20/Stunde).
+- **Rate Limiting** (Symfony RateLimiter): 180 Sync-Requests/Minute pro `accountId` (die App sendet 500 ms nach einer Änderung, und jedes weitere Gerät des Kontos holt sie nach dem Live-Update sofort ab); zusätzlich pro IP eine Obergrenze für die Anlage *neuer* `accountId`s (z. B. 20/Stunde).
 - **User-Anlage nur bei erfolgreichem Sync**, nicht bereits bei Health-Checks oder verworfenen Requests.
 - **Quota pro Nutzer:** max. 200 Listen und 5000 Items (Tombstones eingerechnet). Überschreitung → betroffene Push-Zeilen mit `reason: "quota_exceeded"` ablehnen, bestehende Daten bleiben synchronisierbar.
 - **Inaktivitäts-Cleanup:** Nutzer ohne Daten und mit `lastSeenAt` älter als 30 Tage können gelöscht werden.
