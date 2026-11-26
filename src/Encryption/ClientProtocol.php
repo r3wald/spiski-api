@@ -22,6 +22,12 @@ final class ClientProtocol
     /** Ab hier kann der Client verschluesselte Zeilen lesen und schreiben. */
     public const ENCRYPTION = 2;
 
+    /**
+     * Ab hier kennt der Client Rechte in geteilten Listen (CLAUDE.md 15): Er
+     * sperrt, was das Mitglied nicht darf, und raeumt abgelehnte Artikel auf.
+     */
+    public const PERMISSIONS = 3;
+
     private function __construct() {}
 
     public static function fromRequest(Request $request): int

@@ -15,6 +15,7 @@ use App\Exception\ApiProblemException;
 use App\Live\LiveUpdates;
 use App\Repository\ShoppingItemRepository;
 use App\Repository\ShoppingListRepository;
+use App\Sharing\ItemPolicy;
 use App\Sharing\ListAccess;
 use App\Sharing\ListAudience;
 use App\Sync\Dto\ItemChange;
@@ -31,7 +32,8 @@ use Symfony\Component\Uid\Uuid;
 
 /**
  * Push und Pull in einer einzigen Transaktion (CLAUDE.md 5.2), mit geteilten
- * Listen (CLAUDE.md 12) und Ende-zu-Ende-Verschluesselung (CLAUDE.md 14).
+ * Listen (CLAUDE.md 12), Ende-zu-Ende-Verschluesselung (CLAUDE.md 14) und
+ * Rechten je Mitglied (CLAUDE.md 15).
  */
 final class SyncService
 {
@@ -352,24 +354,30 @@ final class SyncService
             $key = $change->id->toRfc4122();
             $existing = $existingItems[$key] ?? null;
 
+            // Bei einem bestehenden Artikel zaehlt die Liste, in der er liegt:
+            // Dort muss das Konto Zugriff und die noetigen Rechte haben.
+            $current = $audience;
             if (null !== $existing) {
-                $currentKey = $existing->getList()->getId()->toRfc4122();
-                $current = $audiences[$currentKey] ?? null;
+                $current = $audiences[$existing->getList()->getId()->toRfc4122()] ?? null;
                 if (null === $current || !$current->includes($userId)) {
                     $itemResults[] = PushResult::rejected($change->id, RejectReason::UnknownList);
                     continue;
                 }
-
-                // Ein Artikel darf nur zwischen Listen mit denselben Teilnehmern
-                // wandern, sonst saehe ihn jemand weiter, der keinen Zugriff
-                // mehr haben soll.
-                if ($currentKey !== $listKey && !$current->sameAs($audience)) {
-                    $itemResults[] = PushResult::rejected($change->id, RejectReason::Invalid);
-                    continue;
-                }
             }
 
-            $decision = $this->decide($state, $existing, $change->updatedAt, $request->clientId);
+            // Rechte (CLAUDE.md 15): Geschrieben werden nur die Felder, die das
+            // Konto aendern darf. Ohne Bearbeiten-Recht bleibt der Artikel auch
+            // in seiner Liste.
+            $write = ItemPolicy::resolve($userId, $change, $existing, $current, $audience);
+            if ($write instanceof RejectReason) {
+                $itemResults[] = PushResult::rejected($change->id, $write);
+                continue;
+            }
+            $listKey = $write->listId->toRfc4122();
+            $audience = $audiences[$listKey];
+            $list = $lists[$listKey];
+
+            $decision = $this->decide($state, $existing, $write->updatedAt, $request->clientId);
 
             if (MergeDecision::Reject === $decision) {
                 $itemResults[] = PushResult::rejected($change->id, RejectReason::Stale);
@@ -399,7 +407,7 @@ final class SyncService
 
             \assert($existing instanceof ShoppingItem, 'Bestehend oder soeben angelegt.');
             $versions = $publisher->publish(SyncView::KIND_ITEM, $key, $audience->all());
-            $existing->apply($change, $list, $versions[$audience->owner], $request->clientId, $user->getId());
+            $existing->apply($write, $list, $versions[$audience->owner], $request->clientId, $user->getId());
             $itemResults[] = PushResult::accepted($change->id);
         }
     }
@@ -498,8 +506,7 @@ final class SyncService
             $versions,
             $revoked,
             $this->access->memberCounts($outListIds),
-            $this->access->joinedAt($userId, $outListIds),
-            $this->access->memberWrappedKeys($userId, $outListIds),
+            $this->access->memberships($userId, $outListIds),
         );
     }
 

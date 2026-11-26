@@ -126,7 +126,7 @@ final class PurgePlaintextCommand
             'DELETE FROM shopping_item WHERE user_id IN (SELECT id FROM app_user WHERE encryption_state = :state)',
             $params,
         );
-        // list_member faellt per ON DELETE CASCADE mit, share_code mit der Zeile.
+        // list_member und list_invite fallen per ON DELETE CASCADE mit.
         $connection->executeStatement(
             'DELETE FROM shopping_list WHERE user_id IN (SELECT id FROM app_user WHERE encryption_state = :state)',
             $params,

@@ -190,7 +190,7 @@ Vergleich der eingehenden Zeile mit dem Serverstand derselben `id`:
 
 - Die `accountId` wird als `Authorization: Bearer <uuid>` gesendet. Es gibt kein Passwort, keinen Refresh-Token – die UUID **ist** das Secret. Die `clientId` ist kein Secret und dient ausschließlich als Tiebreaker.
 - Ein Custom Symfony Security-Authenticator liest den Bearer-Token, validiert das UUID-Format und legt bei erstem Kontakt automatisch einen `User`-Datensatz an (kein Registrierungs-Endpoint nötig).
-- Die **Admin-Oberfläche** (`/admin/`) ist eine eigenständige Vue-Anwendung (Quellen `admin/`, Build `public/admin/`, von Caddy statisch ausgeliefert, keine Symfony-Integration). Ihre Daten holt sie von `/v1/admin` mit eigenem Token (`ADMIN_TOKEN`, ≥ 32 Zeichen; leer = abgeschaltet) im `Authorization: Bearer`-Header **bei jedem Request**: keine Session, kein Cookie, ein Token in der URL wird nicht akzeptiert. Die App fragt das Token ab und hält es nur im `sessionStorage` des Tabs – außer der Seitenaufruf selbst trägt schon `Authorization: Bearer …`: Dann schreibt Caddy den Header per `templates` HTML-escaped in das Meta-Tag `spiski-admin-authorization` der `index.html` (deshalb `/admin/*` mit `Cache-Control: no-store`, `Vary: Authorization`), und die App übernimmt ihn (`admin/src/authorization.ts`, nur im Speicher); Schutz gegen XSS ist die strenge CSP auf `/admin/*` (nur `'self'`, kein Inline-Code) plus Vues Text-Escaping (kein `v-html`). Eigene Firewall (`^/v1/admin`), IP-Limit 120/Minute. Sie liefert **nie** Account-UUIDs (das Zugangs-Secret der Nutzer), nur ein gehashtes Kürzel. Gezeigt werden Listen und ihre Einträge als Nutzerinhalt sowie je Liste, ob sie geteilt ist und wie viele Konten (Besitzer + Mitglieder) sie sehen dürfen – nie der Teilen-Code, nur ob er aktiv ist. Übersicht mit Sortierung und Filtern (Status, Eigentümer, Verschlüsselung, Alter) serverseitig in `App\Admin\AdminListReader` (`AdminListQuery`; Sortierschlüssel nur aus einer festen Liste, nie aus dem Request in SQL), Detailseite über `GET /v1/admin/lists/{id}`.
+- Die **Admin-Oberfläche** (`/admin/`) ist eine eigenständige Vue-Anwendung (Quellen `admin/`, Build `public/admin/`, von Caddy statisch ausgeliefert, keine Symfony-Integration). Ihre Daten holt sie von `/v1/admin` mit eigenem Token (`ADMIN_TOKEN`, ≥ 32 Zeichen; leer = abgeschaltet) im `Authorization: Bearer`-Header **bei jedem Request**: keine Session, kein Cookie, ein Token in der URL wird nicht akzeptiert. Die App fragt das Token ab und hält es nur im `sessionStorage` des Tabs – außer der Seitenaufruf selbst trägt schon `Authorization: Bearer …`: Dann schreibt Caddy den Header per `templates` HTML-escaped in das Meta-Tag `spiski-admin-authorization` der `index.html` (deshalb `/admin/*` mit `Cache-Control: no-store`, `Vary: Authorization`), und die App übernimmt ihn (`admin/src/authorization.ts`, nur im Speicher); Schutz gegen XSS ist die strenge CSP auf `/admin/*` (nur `'self'`, kein Inline-Code) plus Vues Text-Escaping (kein `v-html`). Eigene Firewall (`^/v1/admin`), IP-Limit 120/Minute. Sie liefert **nie** Account-UUIDs (das Zugangs-Secret der Nutzer), nur ein gehashtes Kürzel. Gezeigt werden Listen und ihre Einträge als Nutzerinhalt sowie je Liste, ob sie geteilt ist und wie viele Konten (Besitzer + Mitglieder) sie sehen dürfen – nie ein Code einer Einladung, nur wie viele offen sind (`openInvites`). Übersicht mit Sortierung und Filtern (Status, Eigentümer, Verschlüsselung, Alter) serverseitig in `App\Admin\AdminListReader` (`AdminListQuery`; Sortierschlüssel nur aus einer festen Liste, nie aus dem Request in SQL), Detailseite über `GET /v1/admin/lists/{id}`.
 - **Einträge und Listen löschen** (`App\Admin\AdminDeleter`): `DELETE /v1/admin/items/{id}` bzw. `/v1/admin/lists/{id}`, nach einem Bestätigungsdialog in der Oberfläche; Antwort `{"result": "deleted" | "already-deleted"}`. Eine Liste bekommt wie in der App nur selbst den Tombstone (Artikel, Mitgliedschaften und Teilen-Code bleiben; der Besitzer kann sie aus dem Archiv der App wiederherstellen). Gelöscht wird als **Tombstone** wie in der App, nie hart (eine hart gelöschte Zeile legte der nächste Push wieder an): exklusive `SyncLock`, Kontozeilen der Zielgruppe sperren, neue Version in jedem Konto der Liste (`VersionPublisher`), `updated_at = deleted_at` strikt nach dem bisherigen Stand, `last_client_id` = `ffffffff-…` (gewinnt Gleichstände), bei Artikeln `last_user_id = NULL` (kein `changedByOther`), Live-Update nach dem Commit. **CSRF:** Header-Erweiterungen hängen das Admin-Token auch an Anfragen fremder Seiten. Deshalb nur `DELETE` (kein HTML-Formular kann es, ein fremdes `fetch` scheitert am CORS-Preflight) und Ablehnung bei `Sec-Fetch-Site` ≠ `same-origin`.
 - Da der Besitz der UUID vollen Zugriff gewährt, ist Transportsicherheit Pflicht: nur HTTPS, HSTS.
 - Kein Logging von UUIDs im Klartext in Applikationslogs (nur gehasht, falls überhaupt), um das Risiko bei Log-Leaks zu minimieren.
@@ -226,11 +226,14 @@ Die UUID + synchronisierte Listendaten sind einer Person zuordenbar und gelten d
 |---|---|---|---|
 | `POST` | `/v1/sync` | ja | Push + Pull, siehe Abschnitt 5 |
 | `DELETE` | `/v1/me` | ja | Alle Daten des Nutzers löschen |
-| `POST` | `/v1/lists/{id}/share` | ja | Teilen-Code abrufen/anlegen (nur Besitzer), siehe Abschnitt 12 |
-| `POST` | `/v1/lists/{id}/share/renew` | ja | Neuer Teilen-Code, alter ungültig (nur Besitzer) |
-| `DELETE` | `/v1/lists/{id}/share` | ja | Teilen beenden, alle Mitglieder verlieren den Zugriff |
+| `POST` | `/v1/lists/{id}/invites` | ja | Einladung mit Rechten anlegen (nur Besitzer), siehe Abschnitt 15 |
+| `GET` | `/v1/lists/{id}/invites` | ja | Offene Einladungen der Liste (nur Besitzer) |
+| `DELETE` | `/v1/lists/{id}/invites/{code}` | ja | Offene Einladung zurückziehen (nur Besitzer) |
+| `POST` | `/v1/lists/{id}/share` | ja | Für ältere Apps: offene Einladung mit allen Rechten abrufen/anlegen (nur Besitzer) |
+| `POST` | `/v1/lists/{id}/share/renew` | ja | Für ältere Apps: offene Einladungen zurückziehen, neue mit allen Rechten (nur Besitzer) |
+| `DELETE` | `/v1/lists/{id}/share` | ja | Teilen beenden, alle Mitglieder verlieren den Zugriff, alle Einladungen ungültig |
 | `DELETE` | `/v1/lists/{id}/membership` | ja | Geteilte Liste verlassen |
-| `POST` | `/v1/shares/{code}` | ja | Einer geteilten Liste beitreten (verschlüsselt: Body `{"wrappedKey"}`) |
+| `POST` | `/v1/shares/{code}` | ja | Einladung einlösen, **einmalig** (verschlüsselt: Body `{"wrappedKey"}`) |
 | `GET` | `/v1/me/encryption` | ja | Verschlüsselungszustand und `keyCheck`, siehe Abschnitt 14 |
 | `POST` | `/v1/me/encryption/begin` | ja | Umstellung beginnen (löst alle Teilen-Beziehungen) |
 | `POST` | `/v1/me/encryption/commit` | ja | Umstellung abschließen |
@@ -257,9 +260,10 @@ Alle Fehler als RFC 9457 Problem Details (`application/problem+json`):
 | `400` | JSON kaputt oder Pflichtfelder (`since`, `clientId`) fehlen |
 | `401` | Kein Bearer-Token oder kein gültiges UUID-Format |
 | `409` | Verschlüsselung: `migration-in-progress`, `already-encrypted`, `encryption-incomplete`, `encryption-required` (Abschnitt 14) |
+| `410` | `invite-used`: Die Einladung hat schon ein anderes Konto eingelöst (Abschnitt 15) |
 | `413` | Body > 1 MiB oder > 500 Push-Zeilen |
 | `422` | Request strukturell gültig, aber `since`/`limit` außerhalb des zulässigen Bereichs |
-| `426` | `upgrade-required`: alte App (ohne `X-Spiski-Protocol: 2`) bei verschlüsseltem Konto oder nach der Frist (Abschnitt 14) |
+| `426` | `upgrade-required`: alte App (ohne `X-Spiski-Protocol: 2`) bei verschlüsseltem Konto oder nach der Frist (Abschnitt 14); oder eine Einladung mit eingeschränkten Rechten ohne `X-Spiski-Protocol: 3` (Abschnitt 15) |
 | `429` | Rate Limit, mit `Retry-After`-Header |
 | `500` | Unerwarteter Fehler, ohne Details im Body |
 
@@ -290,6 +294,8 @@ api/
     Controller/
       AdminController.php
       EncryptionController.php    // /v1/me/encryption[/begin|/commit]
+      InviteController.php        // /v1/lists/{id}/invites: Einladungen mit Rechten (Abschnitt 15)
+      ShareController.php         // beitreten, verlassen, Teilen beenden; share[/renew] fuer aeltere Apps
       SyncController.php
       AccountController.php
       HealthController.php
@@ -308,7 +314,15 @@ api/
       ApiProblemException.php
     Http/
       ProblemResponseFactory.php
+      JsonBody.php             // optionaler JSON-Body kleiner Endpunkte
     Repository/
+    Sharing/
+      ShareService.php         // Einladungen, Beitritt, Austritt, Teilen beenden
+      ListAccess.php           // Lese-Abfragen zu Besitz und Mitgliedschaft (DBAL)
+      ListAudience.php         // wer eine Liste sieht, mit den Rechten je Mitglied
+      Permissions.php          // abhaken, hinzufuegen, bearbeiten (Abschnitt 15)
+      ItemPolicy.php           // darf das Konto diesen Artikel pushen?
+      ItemMask.php             // Feldmaske: welche Felder eines Pushs geschrieben werden
     Security/
       UuidBearerAuthenticator.php
       AdminTokenAuthenticator.php
@@ -424,8 +438,8 @@ Einzelne Listen lassen sich mit anderen Konten teilen. Das ist etwas anderes als
 
 | Thema | Entscheidung |
 |---|---|
-| Rechte | Mitglieder dürfen Artikel anlegen, ändern, abhaken, löschen. Die Liste selbst (Name, Farbe, Reihenfolge, Löschen) ändert nur der Besitzer; ein Listen-Push eines Mitglieds wird mit `reason: "forbidden"` abgelehnt, das Echo liefert den Serverstand |
-| Teilen-Code | 24 Zeichen Crockford-Base32 (120 Bit, `shopping_list.share_code`), **unabhängig von der Account-UUID** – wer eine Liste teilt, gibt nicht den Zugang zu seinen anderen Listen preis. Unbefristet und mehrfach nutzbar, bis der Besitzer ihn erneuert oder das Teilen beendet. Beim Einlösen zählen Groß-/Kleinschreibung, Bindestriche, Leerzeichen und die Verwechslungen O/0, I/L/1 nicht |
+| Rechte | Was ein Mitglied an den **Artikeln** darf (abhaken, hinzufügen, bearbeiten), legt seine Einladung fest; lesen darf es immer (Abschnitt 15). Die Liste selbst (Name, Farbe, Reihenfolge, Löschen) ändert nur der Besitzer; ein Listen-Push eines Mitglieds wird mit `reason: "forbidden"` abgelehnt, das Echo liefert den Serverstand |
+| Teilen-Code | 24 Zeichen Crockford-Base32 (120 Bit, `list_invite.code`), **unabhängig von der Account-UUID** – wer eine Liste teilt, gibt nicht den Zugang zu seinen anderen Listen preis. Jeder Code ist eine **Einladung für genau ein Konto** und verfällt offen nach 7 Tagen (Abschnitt 15). Beim Einlösen zählen Groß-/Kleinschreibung, Bindestriche, Leerzeichen und die Verwechslungen O/0, I/L/1 nicht |
 | Link | `https://<host>/join/<code>`. Mit installierter App öffnet Android ihn direkt (App Link, `public/.well-known/assetlinks.json`); sonst liefert FrankenPHP eine statische Anleitung (`public/join.html`) |
 | Kontingent | Zählt beim Besitzer: `shopping_item.user_id` ist immer der Besitzer der Liste, auch wenn ein Mitglied den Artikel angelegt hat |
 | Grenzen | 20 Mitglieder je Liste, 100 Mitgliedschaften je Konto, 30 Beitrittsversuche pro Stunde und Konto |
@@ -434,7 +448,8 @@ Einzelne Listen lassen sich mit anderen Konten teilen. Das ist etwas anderes als
 
 ### Datenmodell
 
-- `list_member (list_id, user_id, joined_at)` – Mitglieder ohne den Besitzer, beide FKs `ON DELETE CASCADE`.
+- `list_member (list_id, user_id, joined_at, can_check, can_add, can_edit)` – Mitglieder ohne den Besitzer mit ihren Rechten (Abschnitt 15), beide FKs `ON DELETE CASCADE`.
+- `list_invite` – Einladungen (Abschnitt 15); ersetzt die frühere Spalte `shopping_list.share_code`.
 - `sync_view (user_id, kind, row_id, version)` – **was ein Konto beim Pull sieht**, mit der Version aus *seinem* Zähler. `kind` ist `list`, `item` oder `revoked` (Liste, auf die das Konto keinen Zugriff mehr hat).
 
 Der Pull liest nur noch `sync_view`. `shopping_list.server_version` und `shopping_item.server_version` tragen weiterhin die Version aus dem Zähler des Besitzers, werden aber für den Pull nicht mehr gebraucht.
@@ -456,21 +471,22 @@ Mitgliedschaften ändern sich nur unter der exklusiven Sperre und sind für Inha
 
 - Listen in `changes.lists` tragen zusätzlich `role` (`owner`/`member`), `memberCount` und `joinedAt` (Beitritt des abfragenden Kontos aus `list_member.joined_at`, `null` bei eigenen Listen). Sie werden nie gepusht.
 - `revokedLists`: Listen-IDs, auf die das Konto keinen Zugriff mehr hat. Der Client löscht sie samt Artikeln, auch mit ausstehenden Änderungen.
-- Neuer Ablehnungsgrund `forbidden`.
+- Neuer Ablehnungsgrund `forbidden` (für Listen; seit Abschnitt 15 auch für Artikel ohne passendes Recht).
+- Listen tragen `permissions` (`check`, `add`, `edit`) des abfragenden Kontos (Abschnitt 15). Wird nie gepusht.
 - Artikel in `changes.items` tragen `changedByOther`: `true`, wenn zuletzt ein anderes Konto den Artikel geändert hat (eigene Geräte zählen nicht). Grundlage ist `shopping_item.last_user_id`, das nie ausgeliefert wird. Die App benachrichtigt damit über Änderungen anderer. Wird nie gepusht.
 
 Ältere Clients ignorieren die neuen Felder. `forbidden` kann nur ein Mitglied einer geteilten Liste erhalten, also nur ein Client, der Teilen kennt.
 
 ### Beitritt und Entzug
 
-- **Beitritt:** Mitgliedschaft anlegen, dann die Liste für alle Teilnehmer neu versionieren (Mitgliederzahl) und jeden Artikel für das neue Mitglied – in dieser Reihenfolge, damit kein Artikel vor seiner Liste ankommt.
-- **Entzug** (Austritt, Teilen beenden, Besitzer gelöscht): Die Einträge des Kontos für Liste und Artikel aus `sync_view` entfernen und einen `revoked`-Eintrag mit neuer Version anlegen. Ein erneuter Beitritt entfernt ihn wieder; ein Konto hat für eine Liste also nie gleichzeitig Zeilen und einen `revoked`-Eintrag.
+- **Beitritt:** Einladung prüfen und an das Konto binden (Abschnitt 15), Mitgliedschaft mit ihren Rechten anlegen, dann die Liste für alle Teilnehmer neu versionieren (Mitgliederzahl) und jeden Artikel für das neue Mitglied – in dieser Reihenfolge, damit kein Artikel vor seiner Liste ankommt.
+- **Entzug** (Austritt, Teilen beenden, Besitzer gelöscht): Die Einladung des Mitglieds (bzw. alle der Liste) löschen. Die Einträge des Kontos für Liste und Artikel aus `sync_view` entfernen und einen `revoked`-Eintrag mit neuer Version anlegen. Ein erneuter Beitritt entfernt ihn wieder; ein Konto hat für eine Liste also nie gleichzeitig Zeilen und einen `revoked`-Eintrag.
 
 ### Offen
 
 - Mitglieder können die Reihenfolge geteilter Listen nur lokal ändern; ändert der Besitzer die Liste, gilt wieder seine Position.
 - `assetlinks.json` enthält für `net.r3wald.spiski` Upload-, Debug- und Play-App-Signaturschlüssel, für die Dev-App `net.r3wald.spiski.dev` den Debug-Schlüssel. Die Dev-App öffnet nur Links von `spiski-dev.r3wald.net` (Staging), Release-Builds nur `spiski.r3wald.net` (`app/docs/05-geteilte-listen.md`, „App Link“).
-- Keine Liste der Mitglieder (wer genau mitliest) – es gibt keine Namen, nur Konten.
+- Keine Liste der Mitglieder (wer genau mitliest) – es gibt keine Namen, nur Konten. Seit Abschnitt 15 entspricht jede Einladung genau einem Mitglied; darauf ließe sich eine Mitgliederliste mit nachträglich änderbaren Rechten aufbauen.
 
 ## 13. Live-Updates (Mercure)
 
@@ -498,7 +514,7 @@ Der Server soll von den Listen nur Chiffretext halten. Verschlüsselt wird auf d
 | Schlüssel | Kontoschlüssel (256 Bit) und je Liste ein Listenschlüssel; der Server sieht nie einen Schlüssel, nur `wrappedKey` (Listenschlüssel, mit dem Kontoschlüssel verpackt) |
 | Verfahren | AES-256-GCM, Format `v1.<nonce>.<chiffretext>` (`enc`), AAD an `listId`/`id` gebunden, Padding auf 32 Byte |
 | Migration | Pro Konto, Zustand `plaintext` → `migrating` → `encrypted`; alte Apps (Protokoll 1, ohne Header `X-Spiski-Protocol`) bekommen ab `migrating` `426 upgrade-required` |
-| Geteilte Listen | `begin` löst **ohne Rücksicht** alle Teilen-Beziehungen des Kontos: eigene Listen (Mitglieder entfernt, `share_code` gelöscht, `revokedLists`) und Mitgliedschaften in fremden Listen (Austritt) |
+| Geteilte Listen | `begin` löst **ohne Rücksicht** alle Teilen-Beziehungen des Kontos: eigene Listen (Mitglieder entfernt, Einladungen gelöscht, `revokedLists`) und Mitgliedschaften in fremden Listen (Austritt) |
 | Frist | Eine Woche (Produktion: bis 23.11.2026, 24:00 Uhr MEZ; Staging: sofort); danach `426` für alle Klartext-Clients und tägliches Löschen der Klartext-Daten nicht migrierter Konten |
 | Lokale Datenbank | Bleibt unverschlüsselt (Klartext in SQLite); verschlüsselt wird nur an der Grenze zum Server |
 
@@ -526,7 +542,7 @@ Der Server soll von den Listen nur Chiffretext halten. Verschlüsselt wird auf d
 `SPISKI_ENCRYPTION_DEADLINE` (ISO-Datum; leer = keine Frist). Danach:
 
 1. `426` für **alle** Requests mit Protokoll 1 (Ausnahmen wie oben). Ein `plaintext`-Konto mit Protokoll 2 bekommt beim Sync `409 encryption-required` und darf nur noch `begin`/`commit`.
-2. Täglicher Befehl (z. B. `app:purge-plaintext`): für Konten mit `encryption_state = 'plaintext'` Listen, Artikel, Mitgliedschaften, Teilen-Codes **und `sync_view`-Zeilen** löschen; das Konto bleibt. **`version_counter` nicht zurücksetzen:** Sonst bekäme ein Gerät `fullResync` und entfernte seine lokalen, nicht als dirty markierten Zeilen. Ein Gerät mit neuer App kann danach weiter migrieren (der Server ist leer, lokal werden alle Zeilen dirty).
+2. Täglicher Befehl (z. B. `app:purge-plaintext`): für Konten mit `encryption_state = 'plaintext'` Listen, Artikel, Mitgliedschaften, Einladungen **und `sync_view`-Zeilen** löschen; das Konto bleibt. **`version_counter` nicht zurücksetzen:** Sonst bekäme ein Gerät `fullResync` und entfernte seine lokalen, nicht als dirty markierten Zeilen. Ein Gerät mit neuer App kann danach weiter migrieren (der Server ist leer, lokal werden alle Zeilen dirty).
 3. Danach die betroffenen Tabellen mit `VACUUM FULL` zurückschreiben (aktualisierte und gelöschte Zeilen halten Klartext in toten Tupeln; sperrt die Tabellen, also im Wartungsfenster); alte Backups laufen nach der Rotation (14 Tage) aus.
 
 ### Auswirkungen
@@ -549,5 +565,77 @@ Der Server soll von den Listen nur Chiffretext halten. Verschlüsselt wird auf d
 | Teilen-Seite | `public/join.js` hängt `#k=…&l=…` (Listenschlüssel und Listen-ID) an den Verweis zur Web-App |
 | Tests | `tests/Functional/EncryptionTest.php` |
 
-API-Version 1.1.0. Phasen der App und Testliste: `app/docs/07-verschluesselung.md`.
+Mit API-Version 1.1.0 eingeführt. Phasen der App und Testliste: `app/docs/07-verschluesselung.md`.
 
+## 15. Rechte und Einmal-Einladungen
+
+Der Besitzer legt je Einladung fest, was ein Mitglied an den Artikeln darf, und jeder Teilen-Link gilt nur noch **einmal**. Konzept, App-Seite und Nutzertexte: [`app/docs/08-berechtigungen.md`](../app/docs/08-berechtigungen.md); hier die Folgen für den Server. API-Version 1.2.0.
+
+### Entscheidungen
+
+| Thema | Entscheidung |
+|---|---|
+| Rechte | Drei, frei kombinierbar: `check` (abhaken), `add` (Artikel anlegen), `edit` (Inhalt, Reihenfolge, Löschen, Verschieben). **Lesen ist kein Recht:** Jedes Mitglied bekommt alle Zeilen. Der Besitzer hat immer alle; nur er lädt ein |
+| Wo sie hängen | An der Einladung, nach dem Einlösen an der Mitgliedschaft. Standard alles `true`: Mitglieder aus der Zeit davor behalten alle Rechte |
+| Einmal-Link | Die Einladung wird beim ersten Beitritt an **dieses Konto gebunden** (`redeemed_by_id`), nicht gelöscht: Dasselbe Konto darf wiederholen (Antwort verloren, zweites Gerät mit neuem `wrappedKey`), jedes andere bekommt `410 invite-used`. Wer schon Zugriff hat (Besitzer, Mitglied), verbraucht keine Einladung |
+| Ablauf | Offene Einladungen verfallen nach 7 Tagen (`SyncLimits::INVITE_TTL`). Abgelaufene räumt das Anlegen der nächsten weg; einen Wartungs-Job gibt es nicht |
+| Grenze | Mitglieder plus offene Einladungen je Liste höchstens 20 (`MAX_MEMBERS_PER_LIST`), sonst `409` beim Anlegen |
+| Durchsetzung | Nur auf dem Server, je gepushtem Artikel. Kryptografisch unterscheidet nichts zwischen Lesen und Schreiben: Jedes Mitglied hat den Listenschlüssel |
+| Bestehende Artikel | **Feldmaske** statt Ablehnung: Geschrieben werden nur die Felder, die das Konto ändern darf, der Rest bleibt Serverstand und kommt im Echo zurück |
+| Rechte ändern | Nicht vorgesehen. Wer andere Rechte bekommen soll, verlässt die Liste und löst eine neue Einladung ein |
+| Alte Apps | `POST /v1/lists/{id}/share` und `…/share/renew` bleiben als Aliase (Einladung mit allen Rechten, ebenfalls einmalig). Eine **eingeschränkte** Einladung lässt sich nur mit `X-Spiski-Protocol: 3` einlösen, sonst `426`: Eine App ohne Rechte böte alles an und behielte abgelehnte neue Artikel als Geister-Zeilen |
+
+### Datenmodell
+
+- `list_invite (code PK, list_id, can_check, can_add, can_edit, created_at, expires_at, redeemed_by_id, redeemed_at)`; `list_id` und `redeemed_by_id` mit `ON DELETE CASCADE`. `redeemed_by_id IS NULL` = offen.
+- `list_member`: `can_check`, `can_add`, `can_edit` (Standard `true`).
+- `shopping_list.share_code` entfällt. Bestehende Codes waren mehrfach nutzbar und werden mit der Migration ungültig.
+
+Gelesen und geschrieben wird über DBAL (`ShareService`, `ListAccess`); `App\Entity\ListInvite` existiert, damit Schema und Migrations zum Mapping passen.
+
+### Einladung einlösen (`ShareService::join`)
+
+Unter der exklusiven `SyncLock`-Sperre; damit können zwei Konten dieselbe Einladung nicht beide verbrauchen.
+
+1. Code unbekannt → `404`.
+2. Konto hat schon Zugriff → Listen-ID zurück (bei einem Mitglied mit `wrappedKey`: Schlüssel ersetzen). Die Einladung bleibt, wie sie ist.
+3. Eingelöst von einem anderen Konto → `410 invite-used`. Abgelaufen → `404`.
+4. Eingeschränkte Rechte und Protokoll < 3 → `426`. Der Versuch verbraucht die Einladung nicht.
+5. Prüfungen wie bisher (Verschlüsselungszustand, `wrappedKey`, Grenzen), dann Mitgliedschaft mit den Rechten anlegen und die Einladung binden.
+
+Austritt und „Teilen beenden" löschen die zugehörigen Einladungen; ein neuer Beitritt braucht eine neue. `begin` (Abschnitt 14) löscht alle Einladungen eigener Listen.
+
+### Durchsetzung im Sync (`SyncService::pushItems`)
+
+`ItemPolicy::resolve` entscheidet je Artikel **vor** Last-Write-Wins und liefert entweder den Ablehnungsgrund oder die Zeile, die geschrieben wird (`ItemMask`). Maßgeblich sind die Rechte in der Liste, in der der Artikel **liegt**.
+
+| Fall | Ergebnis |
+|---|---|
+| Neuer Artikel ohne `add` | `forbidden` |
+| Neuer Artikel ohne `check` | angelegt, `isChecked = false` |
+| Bestehender Artikel, weder `check` noch `edit` | `forbidden` |
+| `edit` ohne `check` | alles übernommen, `isChecked` bleibt Serverstand |
+| `check` ohne `edit` | nur `isChecked` (dazu `updatedAt`, `lastClientId`, `lastUserId`, Version); Inhalt, `enc`, `sortOrder`, `deletedAt`, `movedAt` und `listId` bleiben Serverstand. Ändert sich der Haken nicht → `forbidden`, damit kein leerer Schreibvorgang eine Version und eine Benachrichtigung auslöst |
+| Verschieben (`listId` ändert sich, mit `edit`) | braucht zusätzlich `add` im Ziel (`forbidden`) und dieselben Teilnehmer in beiden Listen (`invalid`, wie bisher) |
+
+**Warum Maske statt strenger Ablehnung:** Die App verschlüsselt den Inhalt bei jedem Push neu (frische Nonce), `enc` sieht also immer anders aus. Der Server könnte nie erkennen, ob „nur der Haken" geändert wurde. Mit der Maske muss er das nicht: Er nimmt den Haken und lässt den Chiffretext stehen.
+
+`stale` gewinnt weiter gegen die Maske: Ein älterer Push schreibt nichts. Ein abgelehnter neuer Artikel bekommt kein Echo (der Server kennt ihn nicht); die App entfernt ihn selbst.
+
+### Protokoll-Erweiterungen
+
+- Listen in `changes.lists` tragen `permissions: {check, add, edit}` für das abfragende Konto (Besitzer: alles `true`). Wird nie gepusht.
+- `pushResults.items[].reason = forbidden`.
+- Header `X-Spiski-Protocol: 3` (`ClientProtocol::PERMISSIONS`): Der Client kennt Rechte.
+- `GET /v1/lists/{id}/invites` → `{"invites": [{code, url, createdAt, expiresAt, canCheck, canAdd, canEdit}]}`; `POST` liefert dieselbe Form mit `201`.
+- Admin-Oberfläche: `openInvites` (Zahl offener Einladungen) statt `shareCodeActive`; nie ein Code.
+
+### Umsetzung
+
+| Teil | Wo |
+|---|---|
+| Rechte, Mitgliedschaft | `App\Sharing\Permissions`, `Membership`, `ListAudience::permissionsOf`, `ListAccess::memberships` |
+| Einladungen | `App\Sharing\ShareService` (`createInvite`, `invites`, `withdrawInvite`, `join`, Aliase `share`/`renew`), `App\Controller\InviteController`, `App\Entity\ListInvite` |
+| Durchsetzung | `App\Sharing\ItemPolicy`, `ItemMask`, aufgerufen aus `SyncService::pushItems` |
+| Migration | `migrations/Version20261122213456.php` |
+| Tests | `tests/Functional/InviteTest.php`, `PermissionTest.php`, `PermissionMatrixTest.php` (alle acht Kombinationen), `SharingTest.php`, `EncryptionTest::testCheckOnlyMemberCannotReplaceTheCiphertext` |

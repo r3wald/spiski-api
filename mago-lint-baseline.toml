@@ -14,32 +14,14 @@ count = 1
 
 [[issues]]
 file = "src/Admin/AdminListReader.php"
-code = "excessive-parameter-list"
-message = "Parameter list is too long."
-count = 1
-
-[[issues]]
-file = "src/Admin/AdminListReader.php"
-code = "halstead"
-message = "Method has a high halstead volume and effort"
-count = 1
-
-[[issues]]
-file = "src/Admin/AdminListReader.php"
 code = "no-boolean-flag-parameter"
 message = "Avoid boolean flag parameters."
-count = 3
+count = 1
 
 [[issues]]
 file = "src/Command/PurgePlaintextCommand.php"
 code = "no-boolean-flag-parameter"
 message = "Avoid boolean flag parameters."
-count = 1
-
-[[issues]]
-file = "src/Controller/AdminController.php"
-code = "no-isset"
-message = "Use of the `isset` construct."
 count = 1
 
 [[issues]]

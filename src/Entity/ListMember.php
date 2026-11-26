@@ -39,6 +39,19 @@ class ListMember
     #[ORM\Column(length: 256, nullable: true)]
     private ?string $wrappedKey = null;
 
+    /**
+     * Rechte des Mitglieds an den Artikeln (CLAUDE.md 15), uebernommen aus der
+     * Einladung. Mitglieder aus der Zeit davor haben alle drei.
+     */
+    #[ORM\Column(options: ['default' => true])]
+    private bool $canCheck = true;
+
+    #[ORM\Column(options: ['default' => true])]
+    private bool $canAdd = true;
+
+    #[ORM\Column(options: ['default' => true])]
+    private bool $canEdit = true;
+
     public function __construct(ShoppingList $list, User $user, \DateTimeImmutable $joinedAt)
     {
         $this->list = $list;
@@ -64,5 +77,20 @@ class ListMember
     public function getWrappedKey(): ?string
     {
         return $this->wrappedKey;
+    }
+
+    public function canCheck(): bool
+    {
+        return $this->canCheck;
+    }
+
+    public function canAdd(): bool
+    {
+        return $this->canAdd;
+    }
+
+    public function canEdit(): bool
+    {
+        return $this->canEdit;
     }
 }

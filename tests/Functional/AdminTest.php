@@ -218,7 +218,12 @@ final class AdminTest extends ApiTestCase
         $lists = $this->listsByName($this->getLists());
         $byOwner = array_column($owners, null, 'owner');
         self::assertSame(
-            ['owner' => $lists['Wocheneinkauf']['owner'], 'encryptionState' => 'plaintext', 'listCount' => 2, 'activeListCount' => 1],
+            [
+                'owner' => $lists['Wocheneinkauf']['owner'],
+                'encryptionState' => 'plaintext',
+                'listCount' => 2,
+                'activeListCount' => 1,
+            ],
             $byOwner[$lists['Wocheneinkauf']['owner']],
             'Geloeschte Listen zaehlen mit, aber nicht als aktiv.',
         );
@@ -232,7 +237,10 @@ final class AdminTest extends ApiTestCase
         $raw = (string) $this->client->getResponse()->getContent();
         self::assertStringNotContainsString($accountA, $raw);
         self::assertStringNotContainsString($accountB, $raw);
-        self::assertStringContainsString('no-store', (string) $this->client->getResponse()->headers->get('Cache-Control'));
+        self::assertStringContainsString(
+            'no-store',
+            (string) $this->client->getResponse()->headers->get('Cache-Control'),
+        );
     }
 
     public function testFiltersByEncryptionStateOfTheOwner(): void
@@ -511,7 +519,7 @@ final class AdminTest extends ApiTestCase
         $this->seed();
         $owner = $this->accountOfList('Wocheneinkauf');
         $this->share($owner, $this->listId('Wocheneinkauf'), [self::uuid(), self::uuid()]);
-        $this->share($this->accountOfList('Drogerie'), $this->listId('Drogerie'), []); // Code ohne Mitglied
+        $this->share($this->accountOfList('Drogerie'), $this->listId('Drogerie'), []); // Einladung ohne Mitglied
 
         $lists = $this->listsByName($this->getLists());
 
@@ -519,23 +527,23 @@ final class AdminTest extends ApiTestCase
         self::assertTrue($shared['shared']);
         self::assertSame(2, $shared['memberCount'], 'Mitglieder ohne den Besitzer');
         self::assertSame(3, $shared['userCount'], 'Zugriff haben Besitzer + Mitglieder');
-        self::assertTrue($shared['shareCodeActive']);
+        self::assertSame(0, $shared['openInvites'], 'Eingeloeste Einladungen sind nicht mehr offen.');
         self::assertSame(2, $shared['itemCount'], 'Mitglieder duerfen die Artikelzaehler nicht vervielfachen (JOIN).');
         self::assertSame(1, $shared['activeItemCount']);
 
         $prepared = $lists['Drogerie'];
         self::assertFalse(
             $prepared['shared'],
-            'Ein Code ohne Mitglied ist noch nicht geteilt (wie auf der Statusseite).',
+            'Eine offene Einladung ohne Mitglied ist noch nicht geteilt (wie auf der Statusseite).',
         );
         self::assertSame(0, $prepared['memberCount']);
         self::assertSame(1, $prepared['userCount']);
-        self::assertTrue($prepared['shareCodeActive']);
+        self::assertSame(1, $prepared['openInvites']);
 
         $private = $lists['Altlast'];
         self::assertFalse($private['shared']);
         self::assertSame(1, $private['userCount']);
-        self::assertFalse($private['shareCodeActive']);
+        self::assertSame(0, $private['openInvites']);
     }
 
     public function testEndingTheSharingResetsTheDisplay(): void
@@ -553,7 +561,7 @@ final class AdminTest extends ApiTestCase
         $list = $this->listsByName($this->getLists())['Wocheneinkauf'];
         self::assertFalse($list['shared']);
         self::assertSame(1, $list['userCount']);
-        self::assertFalse($list['shareCodeActive']);
+        self::assertSame(0, $list['openInvites']);
     }
 
     public function testShareCodeAndMemberAccountsAreNeverExposed(): void
@@ -654,26 +662,34 @@ final class AdminTest extends ApiTestCase
     }
 
     /**
-     * Teilt eine Liste ueber die echten Endpunkte (Code erzeugen, beitreten) und gibt den Code zurueck.
+     * Teilt eine Liste ueber die echten Endpunkte (Einladung erzeugen, beitreten) und gibt den letzten Code
+     * zurueck. Jede Einladung gilt nur einmal, deshalb bekommt jedes Mitglied eine eigene.
      *
      * @param list<string> $members Konto-UUIDs der Mitglieder
      */
     private function share(string $owner, string $listId, array $members): string
     {
-        $this->client->request('POST', '/v1/lists/' . $listId . '/share', server: [
-            'HTTP_AUTHORIZATION' => 'Bearer ' . $owner,
-        ]);
-        self::assertSame(
-            200,
-            $this->client->getResponse()->getStatusCode(),
-            (string) $this->client->getResponse()->getContent(),
-        );
-        /** @var array{code: string} $share */
-        $share = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR);
+        $invite = function () use ($owner, $listId): string {
+            $this->client->request('POST', '/v1/lists/' . $listId . '/share', server: [
+                'HTTP_AUTHORIZATION' => 'Bearer ' . $owner,
+            ]);
+            self::assertSame(
+                200,
+                $this->client->getResponse()->getStatusCode(),
+                (string) $this->client->getResponse()->getContent(),
+            );
+            /** @var array{code: string} $share */
+            $share = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR);
+            self::assertNotSame('', $share['code']);
 
+            return $share['code'];
+        };
+
+        $code = $invite();
         foreach ($members as $member) {
+            $code = $invite();
             $this->sync($member, ['since' => 0, 'clientId' => self::uuid()]);
-            $this->client->request('POST', '/v1/shares/' . $share['code'], server: [
+            $this->client->request('POST', '/v1/shares/' . $code, server: [
                 'HTTP_AUTHORIZATION' => 'Bearer ' . $member,
             ]);
             self::assertSame(
@@ -683,7 +699,7 @@ final class AdminTest extends ApiTestCase
             );
         }
 
-        return $share['code'];
+        return $code;
     }
 
     private function listId(string $name): string
@@ -726,9 +742,7 @@ final class AdminTest extends ApiTestCase
         self::assertSame(200, $response->getStatusCode(), (string) $response->getContent());
 
         /** @var array<string, mixed> $decoded */
-        $decoded = json_decode((string) $response->getContent(), true, 512, \JSON_THROW_ON_ERROR);
-
-        return $decoded;
+        return json_decode((string) $response->getContent(), true, 512, \JSON_THROW_ON_ERROR);
     }
 
     /** Attrappe eines Chiffretexts im Format `v1.<nonce>.<chiffretext>`. */

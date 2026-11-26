@@ -60,13 +60,6 @@ class ShoppingList
     private Uuid $lastClientId;
 
     /**
-     * Teilen-Code (CLAUDE.md 12): zufaellig, unbefristet, bis der Besitzer ihn
-     * erneuert oder das Teilen beendet. `null` = Liste wird nicht geteilt.
-     */
-    #[ORM\Column(length: 32, unique: true, nullable: true)]
-    private ?string $shareCode = null;
-
-    /**
      * Verschluesselter Name (CLAUDE.md 14), `null` bei Klartext-Zeilen. Bei
      * verschluesselten Zeilen traegt `name` nur einen leeren Platzhalter.
      */
@@ -170,15 +163,5 @@ class ShoppingList
     public function isEncrypted(): bool
     {
         return null !== $this->enc;
-    }
-
-    public function getShareCode(): ?string
-    {
-        return $this->shareCode;
-    }
-
-    public function setShareCode(?string $shareCode): void
-    {
-        $this->shareCode = $shareCode;
     }
 }

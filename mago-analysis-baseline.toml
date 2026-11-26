@@ -22,7 +22,7 @@ count = 1
 file = "src/Admin/AdminListReader.php"
 code = "redundant-docblock-type"
 message = "Redundant docblock type for variable `$row`."
-count = 2
+count = 1
 
 [[issues]]
 file = "src/Controller/AccountController.php"
@@ -49,6 +49,18 @@ message = 'Class `OpenApi\Attributes\JsonContent` is deprecated and should no lo
 count = 2
 
 [[issues]]
+file = "src/Controller/InviteController.php"
+code = "deprecated-class"
+message = 'Class `OpenApi\Attributes\JsonContent` is deprecated and should no longer be used.'
+count = 11
+
+[[issues]]
+file = "src/Controller/InviteController.php"
+code = "deprecated-class"
+message = 'Class `OpenApi\Attributes\Schema` is deprecated and should no longer be used.'
+count = 4
+
+[[issues]]
 file = "src/Controller/LiveController.php"
 code = "deprecated-class"
 message = 'Class `OpenApi\Attributes\JsonContent` is deprecated and should no longer be used.'
@@ -58,7 +70,7 @@ count = 2
 file = "src/Controller/ShareController.php"
 code = "deprecated-class"
 message = 'Class `OpenApi\Attributes\JsonContent` is deprecated and should no longer be used.'
-count = 16
+count = 18
 
 [[issues]]
 file = "src/Controller/ShareController.php"
@@ -70,7 +82,7 @@ count = 5
 file = "src/Controller/ShareController.php"
 code = "mixed-assignment"
 message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 2
+count = 1
 
 [[issues]]
 file = "src/Controller/SyncController.php"
@@ -133,12 +145,6 @@ message = "Redundant docblock type for variable `$updates`."
 count = 1
 
 [[issues]]
-file = "tests/Functional/AdminItemDeletionTest.php"
-code = "reference-to-undefined-variable"
-message = "Reference created from a previously undefined variable `$matches`."
-count = 1
-
-[[issues]]
 file = "tests/Functional/AdminListDeletionTest.php"
 code = "less-specific-return-statement"
 message = 'Returned type `array<array-key, null|string>` is less specific than the declared return type `array<string, null|string>` for function `App\Tests\Functional\AdminListDeletionTest::recordedUpdates`.'
@@ -154,12 +160,6 @@ count = 1
 file = "tests/Functional/AdminListDeletionTest.php"
 code = "redundant-docblock-type"
 message = "Redundant docblock type for variable `$updates`."
-count = 1
-
-[[issues]]
-file = "tests/Functional/AdminListDeletionTest.php"
-code = "reference-to-undefined-variable"
-message = "Reference created from a previously undefined variable `$matches`."
 count = 1
 
 [[issues]]
@@ -261,12 +261,6 @@ count = 1
 [[issues]]
 file = "tests/Functional/SharingTest.php"
 code = "mixed-argument"
-message = 'Invalid argument type for argument #2 of `App\Tests\Functional\SharingTest::joinWithCode`: expected `string`, but found `mixed`.'
-count = 1
-
-[[issues]]
-file = "tests/Functional/SharingTest.php"
-code = "mixed-argument"
 message = 'Invalid argument type for argument #2 of `PHPUnit\Framework\Assert::assertMatchesRegularExpression`: expected `string`, but found `mixed`.'
 count = 1
 
@@ -286,13 +280,7 @@ count = 1
 file = "tests/Functional/SharingTest.php"
 code = "mixed-assignment"
 message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 3
-
-[[issues]]
-file = "tests/Functional/SharingTest.php"
-code = "mixed-return-statement"
-message = 'Could not infer a precise return type for function `App\Tests\Functional\SharingTest::joinWithCode`. Saw type `mixed`.'
-count = 1
+count = 2
 
 [[issues]]
 file = "tests/Functional/SharingTest.php"

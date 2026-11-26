@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Sharing;
 
+use App\Encryption\ClientProtocol;
 use App\Entity\EncryptionState;
 use App\Entity\SyncView;
 use App\Entity\User;
@@ -13,10 +14,12 @@ use App\Sync\SyncLimits;
 use App\Sync\SyncLock;
 use App\Sync\VersionPublisher;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\ParameterType;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
- * Teilen einzelner Listen (CLAUDE.md 12).
+ * Teilen einzelner Listen (CLAUDE.md 12) ueber Einladungen, die nur einmal
+ * gelten und die Rechte des Mitglieds festlegen (CLAUDE.md 15).
  *
  * Jede Aenderung an Mitgliedschaften laeuft unter der exklusiven SyncLock-Sperre
  * und vergibt Versionen in allen betroffenen Konten: Wer beitritt, bekommt die
@@ -36,29 +39,119 @@ final class ShareService
         private readonly LiveUpdates $live,
     ) {}
 
-    /** Vorhandenen Code liefern oder einen neuen anlegen. Nur der Besitzer. */
-    public function share(User $user, string $listId): string
+    /**
+     * Neue Einladung mit den gewaehlten Rechten. Nur der Besitzer.
+     *
+     * Mitglieder und offene Einladungen zusammen duerfen die Grenze je Liste
+     * nicht ueberschreiten: Sonst liessen sich mehr Links verteilen, als je
+     * eingeloest werden koennen.
+     */
+    public function createInvite(User $user, string $listId, Permissions $permissions, \DateTimeImmutable $now): Invite
     {
-        return $this->transactional(function (Connection $connection) use ($user, $listId): string {
-            $this->requireOwner($user, $listId);
-            /** @var string|false|null $code */
-            $code = $connection->fetchOne('SELECT share_code FROM shopping_list WHERE id = :id', ['id' => $listId]);
+        return $this->transactional(function (Connection $connection) use ($user, $listId, $permissions, $now): Invite {
+            $audience = $this->requireOwner($user, $listId);
+            $this->purgeExpired($connection, $now);
 
-            return \is_string($code) ? $code : $this->storeNewCode($connection, $listId);
+            $open =
+                (int) $connection->fetchOne('SELECT COUNT(*) FROM list_invite WHERE list_id = :list AND redeemed_by_id IS NULL', [
+                    'list' => $listId,
+                ]);
+            if ((\count($audience->members) + $open) >= SyncLimits::MAX_MEMBERS_PER_LIST) {
+                throw ApiProblemException::conflict(
+                    'Mitglieder und offene Einladungen erreichen zusammen die maximale Zahl an Personen.',
+                );
+            }
+
+            return $this->storeInvite($connection, $listId, $permissions, $now);
         });
     }
 
-    /** Neuer Code; der alte wird ungueltig. Bestehende Mitglieder bleiben. */
-    public function renew(User $user, string $listId): string
+    /**
+     * Offene, noch nicht abgelaufene Einladungen der Liste. Nur der Besitzer.
+     *
+     * @return list<Invite>
+     */
+    public function invites(User $user, string $listId, \DateTimeImmutable $now): array
     {
-        return $this->transactional(function (Connection $connection) use ($user, $listId): string {
+        return $this->transactional(function (Connection $connection) use ($user, $listId, $now): array {
             $this->requireOwner($user, $listId);
 
-            return $this->storeNewCode($connection, $listId);
+            /** @var list<array{code: string, can_check: mixed, can_add: mixed, can_edit: mixed, created_at: string, expires_at: string}> $rows */
+            $rows = $connection->fetchAllAssociative(
+                <<<'SQL'
+                    SELECT code, can_check, can_add, can_edit, created_at, expires_at
+                    FROM list_invite
+                    WHERE list_id = :list AND redeemed_by_id IS NULL AND expires_at > :now
+                    ORDER BY created_at, code
+                    SQL,
+                ['list' => $listId, 'now' => self::timestamp($now)],
+            );
+
+            return array_map(self::invite(...), $rows);
         });
     }
 
-    /** Teilen beenden: Code ungueltig, alle Mitglieder verlieren den Zugriff. */
+    /** Offene Einladung zurueckziehen. Nur der Besitzer. */
+    public function withdrawInvite(User $user, string $listId, string $code): void
+    {
+        $code = self::normalize($code);
+
+        $this->transactional(function (Connection $connection) use ($user, $listId, $code): void {
+            $this->requireOwner($user, $listId);
+
+            $deleted = $connection->executeStatement('DELETE FROM list_invite WHERE code = :code AND list_id = :list AND redeemed_by_id IS NULL', [
+                'code' => $code,
+                'list' => $listId,
+            ]);
+            if (0 === $deleted) {
+                throw ApiProblemException::notFound('Unbekannte oder schon eingeloeste Einladung.');
+            }
+        });
+    }
+
+    /**
+     * Fuer Apps von vor den Rechten (`POST /v1/lists/{id}/share`): eine offene
+     * Einladung mit allen Rechten liefern oder anlegen. Auch sie gilt nur einmal.
+     */
+    public function share(User $user, string $listId, \DateTimeImmutable $now): string
+    {
+        return $this->transactional(function (Connection $connection) use ($user, $listId, $now): string {
+            $this->requireOwner($user, $listId);
+            $this->purgeExpired($connection, $now);
+
+            /** @var string|false $code */
+            $code = $connection->fetchOne(
+                <<<'SQL'
+                    SELECT code FROM list_invite
+                    WHERE list_id = :list AND redeemed_by_id IS NULL AND can_check AND can_add AND can_edit
+                    ORDER BY created_at DESC, code
+                    LIMIT 1
+                    SQL,
+                ['list' => $listId],
+            );
+
+            return \is_string($code) ? $code : $this->storeInvite($connection, $listId, Permissions::all(), $now)->code;
+        });
+    }
+
+    /**
+     * Fuer Apps von vor den Rechten (`…/share/renew`): alle offenen
+     * Einladungen zurueckziehen und eine neue mit allen Rechten anlegen.
+     * Bestehende Mitglieder bleiben.
+     */
+    public function renew(User $user, string $listId, \DateTimeImmutable $now): string
+    {
+        return $this->transactional(function (Connection $connection) use ($user, $listId, $now): string {
+            $this->requireOwner($user, $listId);
+            $connection->executeStatement('DELETE FROM list_invite WHERE list_id = :list AND redeemed_by_id IS NULL', [
+                'list' => $listId,
+            ]);
+
+            return $this->storeInvite($connection, $listId, Permissions::all(), $now)->code;
+        });
+    }
+
+    /** Teilen beenden: alle Einladungen ungueltig, alle Mitglieder verlieren den Zugriff. */
     public function stop(User $user, string $listId): void
     {
         $this->transactional(function (Connection $connection) use ($user, $listId): void {
@@ -68,30 +161,44 @@ final class ShareService
     }
 
     /**
-     * Einer Liste ueber ihren Code beitreten. Idempotent: Besitzer und
-     * bestehende Mitglieder bekommen einfach die Listen-ID zurueck.
+     * Eine Einladung einloesen. Sie gilt genau **einmal** (CLAUDE.md 15): Das
+     * erste Konto wird Mitglied mit den Rechten der Einladung und sie wird an
+     * dieses Konto gebunden; jedes andere bekommt danach `410`.
+     *
+     * Idempotent fuer alle, die schon Zugriff haben (Besitzer, Mitglieder): Sie
+     * bekommen die Listen-ID zurueck, und die Einladung wird nicht verbraucht.
+     * So darf ein Mitglied wiederholen, wenn die Antwort verloren ging.
      *
      * Verschluesselte Liste (CLAUDE.md 14): Besitzer und Mitglied muessen beide
      * verschluesselt sein, und das Mitglied liefert den Listenschluessel, mit
      * seinem eigenen Kontoschluessel verpackt ($wrappedKey). Den Schluessel selbst
      * hat es aus dem Link-Fragment; der Server sieht ihn nie.
+     *
+     * @param int $protocol was der Client kann (ClientProtocol)
      */
-    public function join(User $user, string $code, \DateTimeImmutable $now, ?string $wrappedKey = null): string
-    {
+    public function join(
+        User $user,
+        string $code,
+        \DateTimeImmutable $now,
+        ?string $wrappedKey = null,
+        int $protocol = ClientProtocol::LEGACY,
+    ): string {
         $code = self::normalize($code);
 
-        return $this->transactional(function (Connection $connection) use ($user, $code, $now, $wrappedKey): string {
+        return $this->transactional(function (Connection $connection) use (
+            $user,
+            $code,
+            $now,
+            $wrappedKey,
+            $protocol,
+        ): string {
+            // Die exklusive Sperre serialisiert auch das Einloesen: Zwei Konten
+            // koennen dieselbe Einladung nicht beide verbrauchen.
             $this->lock->exclusive($connection);
             $userId = $user->getId()->toRfc4122();
 
-            /** @var string|false $listId */
-            $listId = '' === $code
-                ? false
-                : $connection->fetchOne('SELECT id FROM shopping_list WHERE share_code = :code', ['code' => $code]);
-            if (false === $listId) {
-                throw ApiProblemException::notFound('Unbekannter oder nicht mehr gueltiger Teilen-Code.');
-            }
-
+            $invite = $this->findInvite($connection, $code);
+            $listId = $invite['list_id'];
             $audience = $this->access->forLists([$listId])[$listId];
             $states = $this->access->encryptionStates([$audience->owner, $userId]);
             $encrypted = EncryptionState::Encrypted === $states[$audience->owner];
@@ -106,6 +213,8 @@ final class ShareService
                 return $listId;
             }
 
+            $permissions = self::redeemable($invite, $now, $protocol);
+
             // Nur zwischen Konten im selben Zustand: Sonst saesse ein Konto in
             // einer Liste, deren Zeilen es weder lesen noch gueltig schreiben
             // kann. Waehrend einer Umstellung gibt es kein Teilen.
@@ -117,38 +226,113 @@ final class ShareService
             if ($encrypted && null === $wrappedKey) {
                 throw ApiProblemException::badRequest('"wrappedKey" fehlt: Die Liste ist verschluesselt.');
             }
-            if (\count($audience->members) >= SyncLimits::MAX_MEMBERS_PER_LIST) {
-                throw ApiProblemException::conflict(
-                    'Diese Liste ist bereits mit der maximalen Zahl an Personen geteilt.',
-                );
-            }
-            if ($this->access->countMemberships($userId) >= SyncLimits::MAX_MEMBERSHIPS_PER_USER) {
-                throw ApiProblemException::conflict('Maximale Zahl geteilter Listen erreicht.');
-            }
+            $this->guardLimits($audience, $userId);
 
-            $connection->executeStatement('INSERT INTO list_member (list_id, user_id, joined_at, wrapped_key) VALUES (:list, :user, :now, :key)', [
-                'list' => $listId,
+            $this->addMember(
+                $connection,
+                $listId,
+                $userId,
+                new Membership($now, $encrypted ? $wrappedKey : null, $permissions),
+            );
+            $connection->executeStatement('UPDATE list_invite SET redeemed_by_id = :user, redeemed_at = :now WHERE code = :code', [
                 'user' => $userId,
-                'now' => $now->format('Y-m-d H:i:s.uP'),
-                'key' => $encrypted ? $wrappedKey : null,
+                'now' => self::timestamp($now),
+                'code' => $code,
             ]);
-
-            $publisher = VersionPublisher::lock($connection, [...$audience->all(), $userId]);
-            $publisher->unrevoke($userId, $listId);
-
-            // Die Liste fuer alle (neue Mitgliederzahl), danach jeden Artikel
-            // fuer das neue Mitglied – in dieser Reihenfolge, damit kein Artikel
-            // vor seiner Liste beim Client ankommt.
-            $joined = new ListAudience($audience->owner, [...$audience->members, $userId]);
-            $this->touchList($connection, $publisher, $listId, $joined);
-            foreach ($this->access->itemIdsOfList($listId) as $itemId) {
-                $publisher->publish(SyncView::KIND_ITEM, $itemId, [$userId]);
-            }
-
-            $this->live->queue($publisher->flush($connection));
+            $this->publishJoin($connection, $listId, $audience, $userId);
 
             return $listId;
         });
+    }
+
+    /**
+     * @return array{list_id: string, can_check: mixed, can_add: mixed, can_edit: mixed, expires_at: string, redeemed_by_id: string|null}
+     */
+    private function findInvite(Connection $connection, string $code): array
+    {
+        /** @var array{list_id: string, can_check: mixed, can_add: mixed, can_edit: mixed, expires_at: string, redeemed_by_id: string|null}|false $invite */
+        $invite = '' === $code
+            ? false
+            : $connection->fetchAssociative('SELECT list_id, can_check, can_add, can_edit, expires_at, redeemed_by_id FROM list_invite WHERE code = :code', [
+                'code' => $code,
+            ]);
+        if (false === $invite) {
+            throw ApiProblemException::notFound('Unbekannter oder nicht mehr gueltiger Teilen-Code.');
+        }
+
+        return $invite;
+    }
+
+    /**
+     * Laesst sich die Einladung von einem neuen Konto einloesen? Liefert dann
+     * die Rechte, die das Mitglied bekommt.
+     *
+     * @param array{list_id: string, can_check: mixed, can_add: mixed, can_edit: mixed, expires_at: string, redeemed_by_id: string|null} $invite
+     */
+    private static function redeemable(array $invite, \DateTimeImmutable $now, int $protocol): Permissions
+    {
+        if (null !== $invite['redeemed_by_id']) {
+            throw ApiProblemException::inviteUsed('Dieser Link wurde bereits verwendet.');
+        }
+        if (new \DateTimeImmutable($invite['expires_at']) <= $now) {
+            throw ApiProblemException::notFound('Unbekannter oder nicht mehr gueltiger Teilen-Code.');
+        }
+
+        // Eine App, die keine Rechte kennt, boete alles an und behielte
+        // abgelehnte Artikel als Geister-Zeilen.
+        $permissions = Permissions::fromRow($invite);
+        if (!$permissions->isFull() && $protocol < ClientProtocol::PERMISSIONS) {
+            throw ApiProblemException::upgradeRequired(
+                'Diese Einladung hat eingeschraenkte Rechte. Bitte die App aktualisieren.',
+            );
+        }
+
+        return $permissions;
+    }
+
+    private function addMember(Connection $connection, string $listId, string $userId, Membership $membership): void
+    {
+        $connection->executeStatement(<<<'SQL'
+            INSERT INTO list_member (list_id, user_id, joined_at, wrapped_key, can_check, can_add, can_edit)
+            VALUES (:list, :user, :now, :key, :check, :add, :edit)
+            SQL, [
+            'list' => $listId,
+            'user' => $userId,
+            'now' => self::timestamp($membership->joinedAt),
+            'key' => $membership->wrappedKey,
+            'check' => $membership->permissions->check,
+            'add' => $membership->permissions->add,
+            'edit' => $membership->permissions->edit,
+        ], ['check' => ParameterType::BOOLEAN, 'add' => ParameterType::BOOLEAN, 'edit' => ParameterType::BOOLEAN]);
+    }
+
+    /**
+     * Die Liste fuer alle (neue Mitgliederzahl), danach jeden Artikel fuer das
+     * neue Mitglied – in dieser Reihenfolge, damit kein Artikel vor seiner
+     * Liste beim Client ankommt.
+     */
+    private function publishJoin(Connection $connection, string $listId, ListAudience $audience, string $userId): void
+    {
+        $publisher = VersionPublisher::lock($connection, [...$audience->all(), $userId]);
+        $publisher->unrevoke($userId, $listId);
+
+        $joined = new ListAudience($audience->owner, [...$audience->members, $userId]);
+        $this->touchList($connection, $publisher, $listId, $joined);
+        foreach ($this->access->itemIdsOfList($listId) as $itemId) {
+            $publisher->publish(SyncView::KIND_ITEM, $itemId, [$userId]);
+        }
+
+        $this->live->queue($publisher->flush($connection));
+    }
+
+    private function guardLimits(ListAudience $audience, string $userId): void
+    {
+        if (\count($audience->members) >= SyncLimits::MAX_MEMBERS_PER_LIST) {
+            throw ApiProblemException::conflict('Diese Liste ist bereits mit der maximalen Zahl an Personen geteilt.');
+        }
+        if ($this->access->countMemberships($userId) >= SyncLimits::MAX_MEMBERSHIPS_PER_USER) {
+            throw ApiProblemException::conflict('Maximale Zahl geteilter Listen erreicht.');
+        }
     }
 
     /** Als Mitglied eine geteilte Liste verlassen. */
@@ -200,8 +384,8 @@ final class ShareService
     /**
      * Fuer die Umstellung auf Verschluesselung (CLAUDE.md 14): **alle**
      * Teilen-Beziehungen des Kontos loesen, ohne Ruecksicht auf die Teilnehmer.
-     * Eigene Listen wie „Teilen beenden" (Mitglieder verlieren den Zugriff, Code
-     * ungueltig), aus fremden tritt das Konto aus. Ohne das saesse ein
+     * Eigene Listen wie „Teilen beenden" (Mitglieder verlieren den Zugriff,
+     * Einladungen ungueltig), aus fremden tritt das Konto aus. Ohne das saesse ein
      * verschluesseltes Konto in Klartext-Listen anderer.
      *
      * Der Aufrufer haelt die exklusive Sperre und die Transaktion; die
@@ -219,9 +403,9 @@ final class ShareService
             }
         }
 
-        // Auch Codes, mit denen noch niemand beigetreten ist: Der neue Link muss
+        // Auch Einladungen, die noch niemand eingeloest hat: Der neue Link muss
         // den Listenschluessel tragen.
-        $connection->executeStatement('UPDATE shopping_list SET share_code = NULL WHERE user_id = :user AND share_code IS NOT NULL', [
+        $connection->executeStatement('DELETE FROM list_invite WHERE list_id IN (SELECT id FROM shopping_list WHERE user_id = :user)', [
             'user' => $userId,
         ]);
     }
@@ -235,7 +419,7 @@ final class ShareService
         return strtr($code, ['O' => '0', 'I' => '1', 'L' => '1']);
     }
 
-    /** Alle Mitglieder verlieren den Zugriff, der Code wird ungueltig. */
+    /** Alle Mitglieder verlieren den Zugriff, alle Einladungen werden ungueltig. */
     private function endSharing(Connection $connection, string $listId, ListAudience $audience): void
     {
         $publisher = VersionPublisher::lock($connection, $audience->all());
@@ -246,7 +430,7 @@ final class ShareService
         $this->touchList($connection, $publisher, $listId, new ListAudience($audience->owner));
 
         $connection->executeStatement('DELETE FROM list_member WHERE list_id = :id', ['id' => $listId]);
-        $connection->executeStatement('UPDATE shopping_list SET share_code = NULL WHERE id = :id', ['id' => $listId]);
+        $connection->executeStatement('DELETE FROM list_invite WHERE list_id = :id', ['id' => $listId]);
         $this->live->queue($publisher->flush($connection));
     }
 
@@ -277,6 +461,11 @@ final class ShareService
         $this->touchList($connection, $publisher, $listId, $audience->without($memberId));
 
         $connection->executeStatement('DELETE FROM list_member WHERE list_id = :list AND user_id = :user', [
+            'list' => $listId,
+            'user' => $memberId,
+        ]);
+        // Die eingeloeste Einladung geht mit: Ein neuer Beitritt braucht eine neue.
+        $connection->executeStatement('DELETE FROM list_invite WHERE list_id = :list AND redeemed_by_id = :user', [
             'list' => $listId,
             'user' => $memberId,
         ]);
@@ -315,21 +504,63 @@ final class ShareService
         return $audience;
     }
 
-    private function storeNewCode(Connection $connection, string $listId): string
-    {
+    private function storeInvite(
+        Connection $connection,
+        string $listId,
+        Permissions $permissions,
+        \DateTimeImmutable $now,
+    ): Invite {
         $code = '';
         $bytes = random_bytes(self::CODE_LENGTH);
         for ($i = 0; $i < self::CODE_LENGTH; ++$i) {
             // 256 ist ein Vielfaches von 32: gleichverteilt, 120 Bit insgesamt.
             $code .= self::ALPHABET[\ord($bytes[$i]) % 32];
         }
+        $expiresAt = $now->add(new \DateInterval(SyncLimits::INVITE_TTL));
 
-        $connection->executeStatement('UPDATE shopping_list SET share_code = :code WHERE id = :id', [
+        $connection->executeStatement(<<<'SQL'
+            INSERT INTO list_invite (code, list_id, can_check, can_add, can_edit, created_at, expires_at)
+            VALUES (:code, :list, :check, :add, :edit, :now, :expires)
+            SQL, [
             'code' => $code,
-            'id' => $listId,
-        ]);
+            'list' => $listId,
+            'check' => $permissions->check,
+            'add' => $permissions->add,
+            'edit' => $permissions->edit,
+            'now' => self::timestamp($now),
+            'expires' => self::timestamp($expiresAt),
+        ], ['check' => ParameterType::BOOLEAN, 'add' => ParameterType::BOOLEAN, 'edit' => ParameterType::BOOLEAN]);
 
-        return $code;
+        return new Invite($code, $permissions, $now, $expiresAt);
+    }
+
+    /**
+     * Abgelaufene offene Einladungen aller Listen entfernen. Laeuft beim
+     * Anlegen einer Einladung mit; ein eigener Wartungs-Job ist nicht noetig.
+     */
+    private function purgeExpired(Connection $connection, \DateTimeImmutable $now): void
+    {
+        $connection->executeStatement('DELETE FROM list_invite WHERE redeemed_by_id IS NULL AND expires_at <= :now', [
+            'now' => self::timestamp($now),
+        ]);
+    }
+
+    /**
+     * @param array{code: string, can_check: mixed, can_add: mixed, can_edit: mixed, created_at: string, expires_at: string} $row
+     */
+    private static function invite(array $row): Invite
+    {
+        return new Invite(
+            $row['code'],
+            Permissions::fromRow($row),
+            new \DateTimeImmutable($row['created_at']),
+            new \DateTimeImmutable($row['expires_at']),
+        );
+    }
+
+    private static function timestamp(\DateTimeImmutable $value): string
+    {
+        return $value->format('Y-m-d H:i:s.uP');
     }
 
     /**

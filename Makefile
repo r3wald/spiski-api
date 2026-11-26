@@ -31,7 +31,7 @@ STAGING := $(call server,staging,$(STAGING_PORT))
 
 .DEFAULT_GOAL := help
 .PHONY: help host-only build up down logs shell install migrate diff test stan lint analyze \
-	format format-check mago mago-baseline-prune openapi openapi-check check backup \
+	format format-check mago mago-baseline-prune fix openapi openapi-check check backup \
 	admin-install admin-build admin-dev admin-check \
 	prod-build prod-up prod-down prod-restart prod-logs prod-migrate prod-backup \
 	staging-build staging-up staging-down staging-restart staging-logs staging-migrate staging-backup
@@ -113,6 +113,17 @@ format-check: up ## Pruefen, ob der Code formatiert ist
 mago: format-check lint analyze ## Alle Mago-Pruefungen
 
 mago-baseline-prune: up ## Behobene Befunde aus den Mago-Baselines entfernen
+	$(IN_PHP) mago lint --remove-outdated-baseline-entries
+	$(IN_PHP) mago analyze --remove-outdated-baseline-entries
+
+# Reihenfolge zaehlt, deshalb als Rezept statt als Abhaengigkeiten: erst die Auto-Fixes
+# (nur sichere, ohne --unsafe), dann formatieren, weil Fixes die Formatierung brechen
+# koennen, zuletzt die Baselines, weil erst dann feststeht, welche Eintraege erledigt sind.
+# Die Baselines werden nur bereinigt, nie neu erzeugt: Neue Befunde bleiben sichtbar.
+fix: up ## Auto-Fixes anwenden, Code formatieren, Mago-Baselines bereinigen
+	$(IN_PHP) mago lint --fix
+	$(IN_PHP) mago analyze --fix
+	$(IN_PHP) mago format
 	$(IN_PHP) mago lint --remove-outdated-baseline-entries
 	$(IN_PHP) mago analyze --remove-outdated-baseline-entries
 

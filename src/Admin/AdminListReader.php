@@ -59,8 +59,9 @@ final class AdminListReader
                -- Unterabfrage statt zweitem JOIN: ein JOIN auf list_member wuerde jede
                -- Artikelzeile je Mitglied vervielfachen und die Zaehler verfaelschen.
                (SELECT COUNT(*) FROM list_member m WHERE m.list_id = l.id) AS member_count,
-               -- Nur ob ein Code aktiv ist, nie der Code selbst: wer ihn kennt, kann beitreten.
-               (l.share_code IS NOT NULL) AS share_code_active,
+               -- Nur wie viele Einladungen offen sind, nie ein Code: wer ihn kennt, kann beitreten.
+               (SELECT COUNT(*) FROM list_invite v
+                 WHERE v.list_id = l.id AND v.redeemed_by_id IS NULL AND v.expires_at > now()) AS open_invites,
                (l.enc IS NOT NULL) AS encrypted,
                u.encryption_state
         FROM shopping_list l
@@ -166,15 +167,12 @@ final class AdminListReader
             GROUP BY l.user_id, u.id
             SQL);
 
-        $owners = array_map(
-            fn(array $row): array => [
-                'owner' => $this->ownerRef((string) $row['user_id']),
-                'encryptionState' => (string) $row['encryption_state'],
-                'listCount' => (int) $row['list_count'],
-                'activeListCount' => (int) $row['active_list_count'],
-            ],
-            $rows,
-        );
+        $owners = array_map(fn(array $row): array => [
+            'owner' => $this->ownerRef((string) $row['user_id']),
+            'encryptionState' => (string) $row['encryption_state'],
+            'listCount' => (int) $row['list_count'],
+            'activeListCount' => (int) $row['active_list_count'],
+        ], $rows);
         usort($owners, static fn(array $a, array $b): int => $a['owner'] <=> $b['owner']);
 
         return $owners;
@@ -250,7 +248,7 @@ final class AdminListReader
                 'deletedAt' => null === $row['deleted_at'] ? null : $this->timestamp((string) $row['deleted_at']),
                 'itemCount' => (int) $row['item_count'],
                 'activeItemCount' => (int) $row['active_item_count'],
-            ] + $this->sharing((int) $row['member_count'], $this->toBool($row['share_code_active']))
+            ] + $this->sharing((int) $row['member_count'], (int) $row['open_invites'])
         );
     }
 
@@ -298,18 +296,18 @@ final class AdminListReader
     /**
      * Geteilt heisst: mindestens ein Mitglied (wie auf der Statusseite). Der
      * Besitzer ist kein Mitglied, darf die Liste aber natuerlich sehen: Zugriff
-     * haben `memberCount + 1` Konten. Ein aktiver Code ohne Mitglied ist
+     * haben `memberCount + 1` Konten. Eine offene Einladung ohne Mitglied ist
      * vorbereitet, aber noch nicht geteilt.
      *
-     * @return array{shared: bool, memberCount: int, userCount: int, shareCodeActive: bool}
+     * @return array{shared: bool, memberCount: int, userCount: int, openInvites: int}
      */
-    private function sharing(int $memberCount, bool $shareCodeActive): array
+    private function sharing(int $memberCount, int $openInvites): array
     {
         return [
             'shared' => $memberCount > 0,
             'memberCount' => $memberCount,
             'userCount' => $memberCount + 1,
-            'shareCodeActive' => $shareCodeActive,
+            'openInvites' => $openInvites,
         ];
     }
 

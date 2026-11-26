@@ -48,6 +48,7 @@ curl -s -X POST localhost:8081/v1/sync \
 | `make lint` / `make analyze` | Mago-Linter / Mago-Analyse |
 | `make fmt` / `make fmt-check` | Code mit Mago formatieren / prüfen, ob er formatiert ist |
 | `make mago` | Alle Mago-Prüfungen (Format, Lint, Analyse) |
+| `make fix` | Sichere Auto-Fixes von Mago anwenden, Code formatieren, behobene Befunde aus den Baselines entfernen |
 | `make openapi` | `openapi.yaml` neu erzeugen |
 | `make check` | Mago + PHPStan + Tests + OpenAPI-Diff + Admin-Oberfläche (wie die CI) |
 | `make admin-build` / `admin-dev` / `admin-check` | Admin-Oberfläche bauen / Dev-Server / Typprüfung und Tests, siehe Abschnitt „Admin-Oberfläche“ |
@@ -65,7 +66,7 @@ curl -s -X POST localhost:8081/v1/sync \
 - **Schranke:** Jeder neue Befund ab Stufe *warning* lässt `make check` und die CI scheitern; reine Hinweise (*help*, *note*) nicht.
 - **Baselines:** Der Bestand bei der Einführung steht in `mago-lint-baseline.toml` (vor allem Komplexitätsmetriken wie `too-many-methods`, `cyclomatic-complexity`) und `mago-analysis-baseline.toml` (gemischte Typen aus `json_decode` im Request-Parser und in den Tests, veraltete swagger-php-Attribute). Wer einen davon behebt, räumt mit `make mago-baseline-prune` auf. Eine Baseline nicht einfach neu erzeugen (`--generate-baseline`): Das würde auch neue Befunde verstecken.
 - **Angepasste Regeln:** `assertion-style` erwartet `self::assertX()` (Projektkonvention), `literal-named-argument` ist aus, `no-literal-password` gilt nicht für Tests (feste Test-Tokens).
-- **Offen:** `OA\JsonContent` und `OA\Schema` sind seit swagger-php 7 veraltet (Ersatz `OpenApi\Spec\MediaType\Json` bzw. `OpenApi\Spec\Schema`, entfernt in 8.0). Die 47 Fundstellen in den Controllern stehen in der Baseline.
+- **Offen:** `OA\JsonContent` und `OA\Schema` sind seit swagger-php 7 veraltet (Ersatz `OpenApi\Spec\MediaType\Json` bzw. `OpenApi\Spec\Schema`, entfernt in 8.0). Die 64 Fundstellen in den Controllern stehen in der Baseline.
 
 ## Endpunkte
 
@@ -73,7 +74,9 @@ curl -s -X POST localhost:8081/v1/sync \
 |---|---|---|
 | `POST` | `/v1/sync` | Bearer |
 | `DELETE` | `/v1/me` | Bearer |
-| `POST` | `/v1/lists/{id}/share`, `/v1/lists/{id}/share/renew` | Bearer |
+| `POST`, `GET` | `/v1/lists/{id}/invites` | Bearer (Einladung mit Rechten anlegen, offene auflisten) |
+| `DELETE` | `/v1/lists/{id}/invites/{code}` | Bearer (offene Einladung zurückziehen) |
+| `POST` | `/v1/lists/{id}/share`, `/v1/lists/{id}/share/renew` | Bearer (für ältere Apps: Einladung mit allen Rechten) |
 | `DELETE` | `/v1/lists/{id}/share`, `/v1/lists/{id}/membership` | Bearer |
 | `POST` | `/v1/shares/{code}` | Bearer |
 | `GET` | `/v1/me/encryption` | Bearer (Header `X-Spiski-Protocol: 2`) |
@@ -194,7 +197,7 @@ Parameter von `GET /v1/admin/lists` (ungültige Werte: `422`):
 | `includeArchivedItems=1` | dabei auch archivierte Einträge |
 | `limit`, `offset` | Seitengröße (Standard 100, höchstens 500; die Oberfläche nimmt 50) und Versatz |
 
-**Zugriff / Teilen.** Geteilt heißt: mindestens ein Mitglied (wie auf der Statusseite). Zugriff haben **Besitzer + Mitglieder**: „geteilt · 3 Nutzer, Besitzer + 2 Mitglieder". Ist ein Teilen-Code aktiv, aber noch niemand beigetreten, steht dort „Code aktiv, noch niemand beigetreten". Der Code selbst wird **nie** ausgeliefert: Wer ihn kennt, kann der Liste beitreten. Im JSON stehen dazu pro Liste `shared`, `memberCount` (ohne Besitzer), `userCount` (Besitzer + Mitglieder) und `shareCodeActive`.
+**Zugriff / Teilen.** Geteilt heißt: mindestens ein Mitglied (wie auf der Statusseite). Zugriff haben **Besitzer + Mitglieder**: „geteilt · 3 Nutzer, Besitzer + 2 Mitglieder". Sind Einladungen offen, steht dahinter „· 2 offen" bzw. ohne Mitglied „2 Einladungen offen, noch niemand beigetreten". Die Codes selbst werden **nie** ausgeliefert: Wer einen kennt, kann der Liste beitreten. Im JSON stehen dazu pro Liste `shared`, `memberCount` (ohne Besitzer), `userCount` (Besitzer + Mitglieder) und `openInvites` (offene, nicht abgelaufene Einladungen).
 
 ### Einträge und Listen löschen
 
@@ -202,7 +205,7 @@ Auf der Detailseite haben die Liste (solange nicht gelöscht) und jeder nicht ar
 
 - **Wirkung wie in der App:** Der Eintrag wird archiviert (Tombstone), nicht hart entfernt, und verschwindet beim nächsten Sync auf allen Geräten aller Nutzer der Liste – bei geteilten Listen also auch bei den Mitgliedern. Geöffnete Apps erfahren es sofort per Live-Update. Ein hartes Löschen ginge nicht: Das nächste Gerät mit dem alten Stand würde den Eintrag per Sync wieder anlegen.
 - **Gegen Wiederauferstehung:** Der Tombstone ist immer neuer als der bisherige Stand. Ein Gerät, das seinen alten Stand erneut schickt, verliert den Last-Write-Wins-Vergleich und bekommt den Tombstone zurück. Ändert ein Nutzer den Eintrag danach in der App, gilt wie immer die spätere Änderung.
-- **Listen** werden wie in der App gelöscht: Nur die Liste bekommt den Tombstone, ihre Einträge bleiben unverändert und verschwinden mit ihr. Der Besitzer findet sie danach im **Archiv** der App und kann sie wiederherstellen. Mitgliedschaften und Teilen-Code bleiben; nach einer Wiederherstellung sehen die Mitglieder sie wieder.
+- **Listen** werden wie in der App gelöscht: Nur die Liste bekommt den Tombstone, ihre Einträge bleiben unverändert und verschwinden mit ihr. Der Besitzer findet sie danach im **Archiv** der App und kann sie wiederherstellen. Mitgliedschaften und Einladungen bleiben; nach einer Wiederherstellung sehen die Mitglieder sie wieder.
 - **Verschlüsselte Einträge und Listen** lassen sich genauso löschen; der Chiffretext bleibt unberührt.
 - **Schutz gegen fremde Seiten (CSRF):** Löschen geht nur per `DELETE`. Ein HTML-Formular kann das nicht, und ein fremdes `fetch()` scheitert am CORS-Preflight. Zusätzlich lehnt der Server Browser-Anfragen ab, deren `Sec-Fetch-Site` nicht `same-origin` ist (`403`) – wichtig, falls eine Header-Erweiterung das Token an jede Anfrage hängt. curl schickt den Header nicht und braucht nur das Token.
 - Doppelt abgeschickt: `already-deleted`, es passiert nichts mehr.

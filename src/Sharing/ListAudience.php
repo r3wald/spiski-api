@@ -11,11 +11,13 @@ namespace App\Sharing;
 final class ListAudience
 {
     /**
-     * @param list<string> $members ohne den Besitzer
+     * @param list<string>               $members     ohne den Besitzer
+     * @param array<string, Permissions> $permissions Rechte je Mitglied (CLAUDE.md 15)
      */
     public function __construct(
         public readonly string $owner,
         public readonly array $members = [],
+        private readonly array $permissions = [],
     ) {}
 
     /**
@@ -29,6 +31,20 @@ final class ListAudience
     public function includes(string $userId): bool
     {
         return $this->owner === $userId || \in_array($userId, $this->members, true);
+    }
+
+    /**
+     * Was dieses Konto an den Artikeln aendern darf. Der Besitzer alles; ein
+     * Mitglied, was seine Einladung erlaubt hat. Im Zweifel nichts: Eine
+     * Zielgruppe ohne Rechte (nur zum Verteilen gebaut) erlaubt kein Schreiben.
+     */
+    public function permissionsOf(string $userId): Permissions
+    {
+        if ($this->owner === $userId) {
+            return Permissions::all();
+        }
+
+        return $this->permissions[$userId] ?? Permissions::none();
     }
 
     /** Muss die Aenderung an diese Liste mehr als ein Konto erreichen? */
@@ -49,9 +65,13 @@ final class ListAudience
 
     public function without(string $userId): self
     {
+        $permissions = $this->permissions;
+        unset($permissions[$userId]);
+
         return new self(
             $this->owner,
             array_values(array_filter($this->members, static fn(string $m): bool => $m !== $userId)),
+            $permissions,
         );
     }
 }

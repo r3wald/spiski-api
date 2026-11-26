@@ -45,7 +45,8 @@ export interface AdminList {
   shared: boolean
   memberCount: number
   userCount: number
-  shareCodeActive: boolean
+  /** Offene, nicht abgelaufene Einladungen; die Codes selbst kommen nie an. */
+  openInvites: number
 }
 
 export interface AdminListDetail extends AdminList {

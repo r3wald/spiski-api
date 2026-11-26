@@ -77,6 +77,15 @@ final class ApiProblemException extends \RuntimeException
         return new self(404, self::TYPE_BASE . 'not-found', 'Not Found', $detail);
     }
 
+    /**
+     * Die Einladung wurde schon von einem anderen Konto eingeloest: Jeder
+     * Teilen-Link gilt nur einmal (CLAUDE.md 15).
+     */
+    public static function inviteUsed(string $detail): self
+    {
+        return new self(410, self::TYPE_BASE . 'invite-used', 'Gone', $detail);
+    }
+
     public static function conflict(string $detail): self
     {
         return new self(409, self::TYPE_BASE . 'conflict', 'Conflict', $detail);

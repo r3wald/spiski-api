@@ -5,37 +5,11 @@ declare(strict_types=1);
 namespace App\Tests\Functional;
 
 /**
- * Geteilte Listen (CLAUDE.md 12): Code, Beitritt, Rechte, Verteilung der
- * Aenderungen und Entzug des Zugriffs.
+ * Geteilte Listen (CLAUDE.md 12): Beitritt, Verteilung der Aenderungen und
+ * Entzug des Zugriffs. Einladungen: InviteTest; Rechte: PermissionTest.
  */
-final class SharingTest extends ApiTestCase
+final class SharingTest extends SharingTestCase
 {
-    private string $owner;
-    private string $member;
-    private string $listId;
-    private string $itemId;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        $this->owner = self::uuid();
-        $this->member = self::uuid();
-        $this->listId = self::uuid();
-        $this->itemId = self::uuid();
-
-        $this->sync($this->owner, [
-            'since' => 0,
-            'clientId' => self::uuid(),
-            'changes' => [
-                'lists' => [self::listRow($this->listId, '2026-06-01T10:00:00.000Z', 'Wocheneinkauf')],
-                'items' => [self::itemRow($this->itemId, $this->listId, '2026-06-01T10:00:01.000Z', 'Milch')],
-            ],
-        ]);
-        // Das Mitglied hat schon ein Konto, bevor es beitritt.
-        $this->sync($this->member, ['since' => 0, 'clientId' => self::uuid()]);
-    }
-
     public function testShareCodeIsStableAndLinkPointsToJoinPage(): void
     {
         $first = $this->share($this->owner, $this->listId);
@@ -44,6 +18,16 @@ final class SharingTest extends ApiTestCase
         self::assertSame($first['code'], $second['code']);
         self::assertMatchesRegularExpression('/^[0-9A-HJKMNP-TV-Z]{24}$/', $first['code']);
         self::assertStringEndsWith('/join/' . $first['code'], $first['url']);
+
+        // Der alte Endpunkt liefert eine Einladung mit allen Rechten. Ist sie
+        // eingeloest, gibt es beim naechsten Aufruf eine neue.
+        $this->joinWithCode($this->member, $first['code']);
+        $third = $this->share($this->owner, $this->listId);
+        self::assertNotSame($first['code'], $third['code']);
+        self::assertSame(
+            ['check' => true, 'add' => true, 'edit' => true],
+            $this->permissionsOf($this->member, $this->listId),
+        );
     }
 
     public function testMemberReceivesListAndItemsAfterJoining(): void
@@ -221,27 +205,12 @@ final class SharingTest extends ApiTestCase
         self::assertResponseStatusCodeSame(409);
     }
 
-    public function testRejoiningAfterLeavingDeliversTheListAgain(): void
+    public function testStoppingRevokesAllMembersAndInvalidatesEveryInvite(): void
     {
-        $code = $this->share($this->owner, $this->listId)['code'];
-        $this->joinWithCode($this->member, $code);
-        $this->shareRequest('DELETE', '/v1/lists/' . $this->listId . '/membership', $this->member);
-        $cursor = $this->cursor($this->member);
-
-        $this->joinWithCode($this->member, $code);
-        $response = $this->sync($this->member, ['since' => $cursor, 'clientId' => self::uuid()]);
-
-        self::assertSame([], $response['revokedLists']);
-        self::assertNotNull(self::findRow($response, 'lists', $this->listId));
-        self::assertNotNull(self::findRow($response, 'items', $this->itemId));
-    }
-
-    public function testStoppingRevokesAllMembersAndInvalidatesCode(): void
-    {
-        $code = $this->share($this->owner, $this->listId)['code'];
         $second = self::uuid();
-        $this->joinWithCode($this->member, $code);
-        $this->joinWithCode($second, $code);
+        $this->joinWithCode($this->member, $this->share($this->owner, $this->listId)['code']);
+        $this->joinWithCode($second, $this->share($this->owner, $this->listId)['code']);
+        $code = $this->share($this->owner, $this->listId)['code']; // noch offen
         $cursor = $this->cursor($second);
 
         $this->shareRequest('DELETE', '/v1/lists/' . $this->listId . '/share', $this->owner);
@@ -253,26 +222,11 @@ final class SharingTest extends ApiTestCase
         );
         $this->shareRequest('POST', '/v1/shares/' . $code, self::uuid());
         self::assertResponseStatusCodeSame(404);
+        self::assertSame(0, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM list_invite'));
         self::assertNotNull(self::findRow($this->sync($this->owner, [
             'since' => 0,
             'clientId' => self::uuid(),
         ]), 'lists', $this->listId));
-    }
-
-    public function testRenewInvalidatesOldCodeButKeepsMembers(): void
-    {
-        $old = $this->share($this->owner, $this->listId)['code'];
-        $this->joinWithCode($this->member, $old);
-
-        $this->shareRequest('POST', '/v1/lists/' . $this->listId . '/share/renew', $this->owner);
-        self::assertResponseIsSuccessful();
-        $new = $this->json()['code'];
-        self::assertNotSame($old, $new);
-
-        $this->shareRequest('POST', '/v1/shares/' . $old, self::uuid());
-        self::assertResponseStatusCodeSame(404);
-        self::assertSame($this->listId, $this->joinWithCode(self::uuid(), $new));
-        self::assertSame(2, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM list_member'));
     }
 
     public function testDeletingOwnerAccountRevokesMembers(): void
@@ -378,44 +332,5 @@ final class SharingTest extends ApiTestCase
         }
 
         self::assertCount(8, $seenItems);
-    }
-
-    /**
-     * @return array{code: string, url: string}
-     */
-    private function share(string $account, string $listId): array
-    {
-        $this->shareRequest('POST', '/v1/lists/' . $listId . '/share', $account);
-        self::assertResponseIsSuccessful();
-
-        /** @var array{code: string, url: string} */
-        return $this->json();
-    }
-
-    private function joinWithCode(string $account, string $code): string
-    {
-        $this->shareRequest('POST', '/v1/shares/' . rawurlencode($code), $account);
-        self::assertResponseIsSuccessful((string) $this->client->getResponse()->getContent());
-
-        return $this->json()['listId'];
-    }
-
-    private function cursor(string $account): int
-    {
-        return (int) $this->sync($account, ['since' => 0, 'clientId' => self::uuid()])['serverCursor'];
-    }
-
-    private function shareRequest(string $method, string $path, string $account): void
-    {
-        $this->client->request($method, $path, server: ['HTTP_AUTHORIZATION' => 'Bearer ' . $account]);
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function json(): array
-    {
-        /** @var array<string, mixed> */
-        return json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR);
     }
 }
