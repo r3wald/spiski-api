@@ -340,6 +340,7 @@ final class EncryptionTest extends ApiTestCase
 
         $ownCode = $this->shareCode($account, $ownList);
         $this->join($member, $ownCode);
+        $openCode = $this->shareCode($account, $ownList); // noch von niemandem eingeloest
         $this->join($account, $this->shareCode($foreignOwner, $foreignList));
         $memberCursor = $this->cursor($member);
         $foreignOwnerCursor = $this->cursor($foreignOwner);
@@ -347,18 +348,18 @@ final class EncryptionTest extends ApiTestCase
         $this->begin($account, self::uuid(), self::cipher());
 
         self::assertSame(0, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM list_member'));
-        self::assertNull($this->connection()->fetchOne('SELECT share_code FROM shopping_list WHERE id = :id', [
-            'id' => $ownList,
-        ]));
+        self::assertSame(0, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM list_invite'));
 
         $memberView = $this->sync($member, ['since' => $memberCursor, 'clientId' => self::uuid()]);
         self::assertSame([$ownList], $memberView['revokedLists']);
         $ownerView = $this->sync($foreignOwner, ['since' => $foreignOwnerCursor, 'clientId' => self::uuid()]);
         self::assertSame(0, self::findRow($ownerView, 'lists', $foreignList)['memberCount'] ?? null);
 
-        // Der alte Code fuehrt nirgends mehr hin.
-        $this->call('POST', '/v1/shares/' . $ownCode, $member, protocol: null);
-        self::assertSame(404, $this->httpStatus());
+        // Die alten Einladungen fuehren nirgends mehr hin, eingeloest oder offen.
+        foreach ([$ownCode, $openCode] as $code) {
+            $this->call('POST', '/v1/shares/' . $code, $member, protocol: null);
+            self::assertSame(404, $this->httpStatus());
+        }
     }
 
     public function testOldAppsAreLockedOutExceptForDeletion(): void
@@ -445,6 +446,45 @@ final class EncryptionTest extends ApiTestCase
         $this->call('POST', '/v1/shares/' . $code, $member, ['wrappedKey' => $newKey]);
         self::assertSame(200, $this->httpStatus());
         self::assertSame($newKey, $this->connection()->fetchOne('SELECT wrapped_key FROM list_member'));
+    }
+
+    public function testCheckOnlyMemberCannotReplaceTheCiphertext(): void
+    {
+        $owner = $this->encryptedAccount();
+        $member = $this->encryptedAccount();
+        $listId = self::uuid();
+        $itemId = self::uuid();
+        $itemEnc = self::cipher();
+
+        $this->encSync($owner, [
+            'since' => 0,
+            'clientId' => self::uuid(),
+            'changes' => [
+                'lists' => [self::encListRow($listId, '2026-06-01T10:00:00.000Z', self::cipher(), self::cipher())],
+                'items' => [self::encItemRow($itemId, $listId, '2026-06-01T10:00:01.000Z', $itemEnc)],
+            ],
+        ]);
+
+        $invite = $this->call('POST', '/v1/lists/' . $listId . '/invites', $owner, [
+            'canAdd' => false,
+            'canEdit' => false,
+        ]);
+        self::assertSame(201, $this->httpStatus());
+        self::assertIsString($invite['code'] ?? null);
+        $this->call('POST', '/v1/shares/' . $invite['code'], $member, ['wrappedKey' => self::cipher()], protocol: '3');
+        self::assertSame(200, $this->httpStatus(), (string) $this->client->getResponse()->getContent());
+
+        // Die App verschluesselt bei jedem Push neu: `enc` sieht immer anders
+        // aus, auch wenn nur der Haken geaendert wurde. Uebernommen wird nur er.
+        $row = self::encItemRow($itemId, $listId, '2026-06-01T12:00:00.000Z', self::cipher());
+        $row['isChecked'] = true;
+        $pushed = $this->encSync($member, ['since' => 0, 'clientId' => self::uuid(), 'changes' => ['items' => [$row]]]);
+
+        self::assertTrue(self::findPushResult($pushed, 'items', $itemId)['accepted'] ?? false);
+        $echo = self::findRow($pushed, 'items', $itemId);
+        self::assertNotNull($echo);
+        self::assertTrue($echo['isChecked']);
+        self::assertSame($itemEnc, $echo['enc'], 'Der Chiffretext des Besitzers bleibt.');
     }
 
     public function testPlaintextListsCannotBeJoinedByEncryptedAccounts(): void

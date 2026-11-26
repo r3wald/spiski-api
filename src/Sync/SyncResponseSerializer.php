@@ -6,6 +6,7 @@ namespace App\Sync;
 
 use App\Entity\ShoppingItem;
 use App\Entity\ShoppingList;
+use App\Sharing\Permissions;
 use App\Sync\Dto\PushResult;
 use App\Sync\Dto\SyncResult;
 
@@ -51,10 +52,16 @@ final class SyncResponseSerializer
     {
         $id = $list->getId()->toRfc4122();
         $isOwner = $list->getUser()->getId()->toRfc4122() === $result->viewerId;
+        $membership = $isOwner ? null : $result->memberships[$id] ?? null;
+        $permissions = match (true) {
+            $isOwner => Permissions::all(),
+            null !== $membership => $membership->permissions,
+            default => Permissions::none(),
+        };
 
         return [
             'id' => $id,
-            ...$this->listContent($list, $isOwner ? $list->getWrappedKey() : $result->memberWrappedKeys[$id] ?? null),
+            ...$this->listContent($list, $isOwner ? $list->getWrappedKey() : $membership?->wrappedKey),
             'color' => $list->getColor(),
             'sortOrder' => $list->getSortOrder(),
             'createdAt' => $this->timestamp($list->getCreatedAt()),
@@ -66,7 +73,10 @@ final class SyncResponseSerializer
             'role' => $isOwner ? 'owner' : 'member',
             'memberCount' => $result->memberCounts[$id] ?? 0,
             // Beitritt des abfragenden Kontos; null bei eigenen Listen.
-            'joinedAt' => $this->timestamp($result->joinedAt[$id] ?? null),
+            'joinedAt' => $this->timestamp($membership?->joinedAt),
+            // Was das abfragende Konto an den Artikeln aendern darf
+            // (CLAUDE.md 15); der Besitzer alles.
+            'permissions' => $permissions->toArray(),
         ];
     }
 

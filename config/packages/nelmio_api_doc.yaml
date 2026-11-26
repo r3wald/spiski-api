@@ -20,6 +20,13 @@ nelmio_api_doc:
                 `migrating`/`encrypted` – und nach Ablauf der Frist alle Konten –
                 bekommen ohne den Header `426 upgrade-required` (ausser
                 `DELETE /v1/me` und `GET /v1/health`).
+
+                Geteilte Listen: Der Besitzer laedt ueber Einladungen ein, die nur
+                **einmal** gelten und festlegen, was das Mitglied an den Artikeln
+                darf (abhaken, hinzufuegen, bearbeiten; lesen immer). Der Sync setzt
+                die Rechte je Zeile durch. Clients, die Rechte kennen, senden
+                `X-Spiski-Protocol: 3`; nur sie koennen Einladungen mit
+                eingeschraenkten Rechten einloesen.
             version: '%spiski.api_version%'
         servers:
             - url: /
@@ -146,8 +153,9 @@ nelmio_api_doc:
                                   type: string
                                   enum: [owner, member]
                                   description: >
-                                      `member` = mit diesem Konto geteilt. Mitglieder duerfen Artikel
-                                      aendern, die Liste selbst nur der Besitzer.
+                                      `member` = mit diesem Konto geteilt. Was ein Mitglied an den
+                                      Artikeln aendern darf, steht in `permissions`; die Liste selbst
+                                      aendert nur der Besitzer.
                               memberCount:
                                   type: integer
                                   minimum: 0
@@ -159,7 +167,36 @@ nelmio_api_doc:
                                   description: >
                                       Wann das abfragende Konto der Liste beigetreten ist (UTC, ms).
                                       `null` bei eigenen Listen.
-                          required: [serverVersion, role, memberCount, joinedAt]
+                              permissions:
+                                  $ref: '#/components/schemas/Permissions'
+                          required: [serverVersion, role, memberCount, joinedAt, permissions]
+
+                Permissions:
+                    type: object
+                    description: >
+                        Was das abfragende Konto an den Artikeln der Liste aendern darf. Beim
+                        Besitzer immer alles `true`, bei einem Mitglied die Rechte seiner
+                        Einladung. Lesen ist kein Recht: Jedes Mitglied bekommt alle Zeilen.
+                        Wird nie gepusht.
+
+
+                        Der Server setzt die Rechte je gepushtem Artikel durch. Ein neuer
+                        Artikel braucht `add`. Von einem bestehenden uebernimmt er nur die
+                        Felder, die das Konto aendern darf (`check`: `isChecked`; `edit`:
+                        Inhalt, `sortOrder`, `deletedAt`, `movedAt`, `listId`), der Rest
+                        bleibt Serverstand und kommt im Echo zurueck. Aendert der Push kein
+                        erlaubtes Feld, wird er mit `forbidden` abgelehnt.
+                    properties:
+                        check:
+                            type: boolean
+                            description: Haken setzen und entfernen.
+                        add:
+                            type: boolean
+                            description: Neue Artikel anlegen.
+                        edit:
+                            type: boolean
+                            description: Bestehende Artikel aendern, loeschen, umsortieren, verschieben.
+                    required: [check, add, edit]
 
                 ItemState:
                     description: Der autoritative Serverstand eines Artikels.
@@ -185,7 +222,10 @@ nelmio_api_doc:
                         reason:
                             type: string
                             enum: [stale, unknown_list, invalid, quota_exceeded, forbidden]
-                            description: Nur bei `accepted = false` gesetzt.
+                            description: >
+                                Nur bei `accepted = false` gesetzt. `forbidden`: Ein Mitglied hat
+                                die Liste selbst geaendert, oder ihm fehlt das Recht fuer diesen
+                                Artikel (siehe `Permissions`).
                     required: [id, accepted]
 
                 SyncRequest:
@@ -304,6 +344,44 @@ nelmio_api_doc:
                             example: 'https://spiski.r3wald.net/join/K3M9QZ7T2B8XWPRC4N6DHJFA'
                     required: [code, url]
 
+                InviteRequest:
+                    type: object
+                    description: Rechte der Einladung. Fehlende Felder gelten als `true`.
+                    properties:
+                        canCheck: { type: boolean, default: true, description: Darf abhaken. }
+                        canAdd: { type: boolean, default: true, description: Darf Eintraege hinzufuegen. }
+                        canEdit: { type: boolean, default: true, description: Darf Eintraege bearbeiten. }
+
+                Invite:
+                    type: object
+                    description: Eine offene Einladung. Der Link gilt genau einmal.
+                    properties:
+                        code:
+                            type: string
+                            example: 'K3M9QZ7T2B8XWPRC4N6DHJFA'
+                            description: 24 Zeichen Crockford-Base32, 120 Bit.
+                        url:
+                            type: string
+                            format: uri
+                            example: 'https://spiski.r3wald.net/join/K3M9QZ7T2B8XWPRC4N6DHJFA'
+                        createdAt: { type: string, format: date-time }
+                        expiresAt:
+                            type: string
+                            format: date-time
+                            description: Bis dahin laesst sich die Einladung einloesen (7 Tage).
+                        canCheck: { type: boolean }
+                        canAdd: { type: boolean }
+                        canEdit: { type: boolean }
+                    required: [code, url, createdAt, expiresAt, canCheck, canAdd, canEdit]
+
+                InviteList:
+                    type: object
+                    properties:
+                        invites:
+                            type: array
+                            items: { $ref: '#/components/schemas/Invite' }
+                    required: [invites]
+
                 JoinRequest:
                     type: object
                     description: Nur fuer verschluesselte Listen noetig; sonst darf der Body fehlen.
@@ -367,7 +445,7 @@ nelmio_api_doc:
                         database: { type: string, enum: [up, down] }
                         version:
                             type: string
-                            example: '1.1.0'
+                            example: '1.2.0'
                             description: Version der API (wie in `info.version` dieser Beschreibung).
                     required: [status, database, version]
         security:

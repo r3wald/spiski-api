@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Encryption\CipherFormat;
+use App\Encryption\ClientProtocol;
 use App\Entity\User;
 use App\Exception\ApiProblemException;
+use App\Http\JsonBody;
 use App\Sharing\ShareService;
 use OpenApi\Attributes as OA;
 use Symfony\Component\Clock\ClockInterface;
@@ -19,7 +21,9 @@ use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Uid\Uuid;
 
 /**
- * Einzelne Listen mit anderen Konten teilen (CLAUDE.md 12).
+ * Einzelne Listen mit anderen Konten teilen (CLAUDE.md 12): beitreten,
+ * verlassen, Teilen beenden. Einladungen legt der InviteController an
+ * (CLAUDE.md 15); `share` und `share/renew` bleiben fuer aeltere Apps.
  */
 final class ShareController
 {
@@ -31,9 +35,10 @@ final class ShareController
 
     #[Route('/v1/lists/{id}/share', name: 'v1_list_share', methods: ['POST'])]
     #[OA\Post(
-        summary: 'Teilen-Code einer Liste abrufen',
-        description: 'Liefert den Teilen-Code der Liste und legt ihn beim ersten Aufruf an. Nur der Besitzer. Der Code gilt, bis er erneuert oder das Teilen beendet wird.',
+        summary: 'Einladung mit allen Rechten abrufen (alte Apps)',
+        description: 'Fuer Apps von vor den Rechten: liefert eine offene Einladung mit allen Rechten und legt sie bei Bedarf an. Auch sie gilt nur einmal. Neue Apps nutzen `POST /v1/lists/{id}/invites`. Nur der Besitzer.',
         tags: ['Sharing'],
+        deprecated: true,
     )]
     #[OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string', format: 'uuid'))]
     #[OA\Response(
@@ -53,14 +58,15 @@ final class ShareController
     )]
     public function share(string $id, Request $request, #[CurrentUser] User $user): JsonResponse
     {
-        return $this->codeResponse($request, $this->shares->share($user, $this->listId($id)));
+        return $this->codeResponse($request, $this->shares->share($user, $this->listId($id), $this->clock->now()));
     }
 
     #[Route('/v1/lists/{id}/share/renew', name: 'v1_list_share_renew', methods: ['POST'])]
     #[OA\Post(
-        summary: 'Neuen Teilen-Code erzeugen',
-        description: 'Der bisherige Code wird ungueltig. Bestehende Mitglieder behalten ihren Zugriff. Nur der Besitzer.',
+        summary: 'Neue Einladung mit allen Rechten (alte Apps)',
+        description: 'Fuer Apps von vor den Rechten: zieht alle offenen Einladungen zurueck und legt eine neue mit allen Rechten an. Bestehende Mitglieder behalten ihren Zugriff. Nur der Besitzer.',
         tags: ['Sharing'],
+        deprecated: true,
     )]
     #[OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string', format: 'uuid'))]
     #[OA\Response(
@@ -80,13 +86,13 @@ final class ShareController
     )]
     public function renew(string $id, Request $request, #[CurrentUser] User $user): JsonResponse
     {
-        return $this->codeResponse($request, $this->shares->renew($user, $this->listId($id)));
+        return $this->codeResponse($request, $this->shares->renew($user, $this->listId($id), $this->clock->now()));
     }
 
     #[Route('/v1/lists/{id}/share', name: 'v1_list_share_stop', methods: ['DELETE'])]
     #[OA\Delete(
         summary: 'Teilen beenden',
-        description: 'Der Code wird ungueltig, alle Mitglieder verlieren den Zugriff und bekommen die Liste beim naechsten Sync als `revokedLists`. Nur der Besitzer.',
+        description: 'Alle Einladungen werden ungueltig, alle Mitglieder verlieren den Zugriff und bekommen die Liste beim naechsten Sync als `revokedLists`. Nur der Besitzer.',
         tags: ['Sharing'],
     )]
     #[OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string', format: 'uuid'))]
@@ -111,7 +117,7 @@ final class ShareController
     #[Route('/v1/lists/{id}/membership', name: 'v1_list_leave', methods: ['DELETE'])]
     #[OA\Delete(
         summary: 'Geteilte Liste verlassen',
-        description: 'Das eigene Konto verliert den Zugriff; die Liste kommt beim naechsten Sync als `revokedLists`.',
+        description: 'Das eigene Konto verliert den Zugriff; die Liste kommt beim naechsten Sync als `revokedLists`. Die eingeloeste Einladung verfaellt: Ein neuer Beitritt braucht eine neue.',
         tags: ['Sharing'],
     )]
     #[OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'string', format: 'uuid'))]
@@ -134,8 +140,10 @@ final class ShareController
     }
 
     #[Route('/v1/shares/{code}', name: 'v1_share_join', methods: ['POST'])]
-    #[OA\Post(summary: 'Einer geteilten Liste beitreten', description: <<<'TEXT'
-        Macht das eigene Konto zum Mitglied. Die Liste und ihre Artikel kommen mit dem naechsten Sync. Idempotent. Gross-/Kleinschreibung, Bindestriche und Leerzeichen im Code sind egal.
+    #[OA\Post(summary: 'Einladung einloesen', description: <<<'TEXT'
+        Macht das eigene Konto zum Mitglied, mit den Rechten der Einladung. Die Liste und ihre Artikel kommen mit dem naechsten Sync. Gross-/Kleinschreibung, Bindestriche und Leerzeichen im Code sind egal.
+
+        Jede Einladung gilt **einmal**: Sie wird an das erste Konto gebunden, das sie einloest. Dieses Konto (und der Besitzer) darf den Aufruf wiederholen, jedes andere bekommt `410`. Eine Einladung mit eingeschraenkten Rechten setzt `X-Spiski-Protocol: 3` voraus, sonst `426`.
 
         Verschluesselte Listen: Besitzer und Mitglied muessen beide verschluesselt sein, und der Body traegt `wrappedKey` – den Listenschluessel aus dem Link-Fragment, mit dem eigenen Kontoschluessel verpackt. Ein erneuter Beitritt mit `wrappedKey` ersetzt den gespeicherten.
         TEXT, tags: ['Sharing'])]
@@ -153,12 +161,22 @@ final class ShareController
     )]
     #[OA\Response(
         response: 404,
-        description: 'Code unbekannt oder nicht mehr gueltig',
+        description: 'Code unbekannt, abgelaufen oder zurueckgezogen',
         content: new OA\JsonContent(ref: '#/components/schemas/Problem'),
     )]
     #[OA\Response(
         response: 409,
         description: 'Zu viele Mitglieder bzw. geteilte Listen, oder `encryption-required` (Besitzer und Mitglied nicht im selben Verschluesselungszustand)',
+        content: new OA\JsonContent(ref: '#/components/schemas/Problem'),
+    )]
+    #[OA\Response(
+        response: 410,
+        description: '`invite-used`: Die Einladung wurde schon von einem anderen Konto eingeloest',
+        content: new OA\JsonContent(ref: '#/components/schemas/Problem'),
+    )]
+    #[OA\Response(
+        response: 426,
+        description: '`upgrade-required`: Einladung mit eingeschraenkten Rechten, aber die App kennt keine Rechte',
         content: new OA\JsonContent(ref: '#/components/schemas/Problem'),
     )]
     #[OA\Response(
@@ -181,6 +199,7 @@ final class ShareController
             $code,
             $this->clock->now(),
             $this->wrappedKey($request),
+            ClientProtocol::fromRequest($request),
         )]);
     }
 
@@ -189,21 +208,7 @@ final class ShareController
      */
     private function wrappedKey(Request $request): ?string
     {
-        $content = trim($request->getContent());
-        if ('' === $content) {
-            return null;
-        }
-
-        try {
-            $body = json_decode($content, true, 4, \JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            throw ApiProblemException::badRequest('Request-Body ist kein gueltiges JSON.');
-        }
-        if (!\is_array($body)) {
-            throw ApiProblemException::badRequest('Request-Body muss ein JSON-Objekt sein.');
-        }
-
-        $wrappedKey = $body['wrappedKey'] ?? null;
+        $wrappedKey = JsonBody::of($request)['wrappedKey'] ?? null;
         if (null === $wrappedKey) {
             return null;
         }

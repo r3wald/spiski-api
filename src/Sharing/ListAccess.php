@@ -32,9 +32,9 @@ final class ListAccess
             return [];
         }
 
-        /** @var list<array{id: string, user_id: string, member: string|null}> $rows */
+        /** @var list<array{id: string, user_id: string, member: string|null, can_check: mixed, can_add: mixed, can_edit: mixed}> $rows */
         $rows = $this->connection->fetchAllAssociative(<<<'SQL'
-            SELECT l.id, l.user_id, m.user_id AS member
+            SELECT l.id, l.user_id, m.user_id AS member, m.can_check, m.can_add, m.can_edit
             FROM shopping_list l
             LEFT JOIN list_member m ON m.list_id = l.id
             WHERE l.id IN (:ids)
@@ -43,17 +43,20 @@ final class ListAccess
 
         $owners = [];
         $members = [];
+        $permissions = [];
         foreach ($rows as $row) {
             $owners[$row['id']] = $row['user_id'];
             $members[$row['id']] ??= [];
+            $permissions[$row['id']] ??= [];
             if (null !== $row['member']) {
                 $members[$row['id']][] = $row['member'];
+                $permissions[$row['id']][$row['member']] = Permissions::fromRow($row);
             }
         }
 
         $audiences = [];
         foreach ($owners as $id => $owner) {
-            $audiences[$id] = new ListAudience($owner, $members[$id]);
+            $audiences[$id] = new ListAudience($owner, $members[$id], $permissions[$id]);
         }
 
         return $audiences;
@@ -102,49 +105,37 @@ final class ListAccess
     }
 
     /**
-     * Wann dieses Konto den angegebenen Listen beigetreten ist. Eigene Listen
-     * und Listen ohne Mitgliedschaft fehlen im Ergebnis.
+     * Mitgliedschaften dieses Kontos in den angegebenen Listen: Beitritt,
+     * verpackter Listenschluessel (CLAUDE.md 14) und Rechte (CLAUDE.md 15).
+     * Eigene Listen fehlen im Ergebnis.
      *
      * @param list<string> $listIds
      *
-     * @return array<string, \DateTimeImmutable> Listen-ID => Beitritt
+     * @return array<string, Membership> indiziert nach Listen-ID
      */
-    public function joinedAt(string $userId, array $listIds): array
+    public function memberships(string $userId, array $listIds): array
     {
         if ([] === $listIds) {
             return [];
         }
 
-        /** @var array<string, string> $rows */
-        $rows = $this->connection->fetchAllKeyValue(
-            'SELECT list_id, joined_at FROM list_member WHERE user_id = :user AND list_id IN (:ids)',
+        /** @var list<array{list_id: string, joined_at: string, wrapped_key: string|null, can_check: mixed, can_add: mixed, can_edit: mixed}> $rows */
+        $rows = $this->connection->fetchAllAssociative(
+            'SELECT list_id, joined_at, wrapped_key, can_check, can_add, can_edit FROM list_member WHERE user_id = :user AND list_id IN (:ids)',
             ['user' => $userId, 'ids' => array_values(array_unique($listIds))],
             ['ids' => ArrayParameterType::STRING],
         );
 
-        return array_map(static fn(string $value): \DateTimeImmutable => new \DateTimeImmutable($value), $rows);
-    }
-
-    /**
-     * Verpackte Listenschluessel dieses Kontos als Mitglied (CLAUDE.md 14).
-     * Eigene Listen und Klartext-Listen fehlen im Ergebnis.
-     *
-     * @param list<string> $listIds
-     *
-     * @return array<string, string> Listen-ID => wrappedKey
-     */
-    public function memberWrappedKeys(string $userId, array $listIds): array
-    {
-        if ([] === $listIds) {
-            return [];
+        $memberships = [];
+        foreach ($rows as $row) {
+            $memberships[$row['list_id']] = new Membership(
+                new \DateTimeImmutable($row['joined_at']),
+                $row['wrapped_key'],
+                Permissions::fromRow($row),
+            );
         }
 
-        /** @var array<string, string> */
-        return $this->connection->fetchAllKeyValue(
-            'SELECT list_id, wrapped_key FROM list_member WHERE user_id = :user AND wrapped_key IS NOT NULL AND list_id IN (:ids)',
-            ['user' => $userId, 'ids' => array_values(array_unique($listIds))],
-            ['ids' => ArrayParameterType::STRING],
-        );
+        return $memberships;
     }
 
     /**

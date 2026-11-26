@@ -1,8 +1,8 @@
 openapi: 3.0.0
 info:
   title: 'Spiski Sync API'
-  description: "Synchronisiert Einkaufslisten und Artikel der Spiski-App zwischen\nGeraeten desselben Nutzers. Es gibt keinen klassischen Account:\ndie Authentifizierung erfolgt ueber eine client-generierte\nAccount-UUID als Bearer-Token.\n\nAlle Zeitstempel sind ISO-8601 in UTC mit Millisekunden\n(`2026-08-21T14:03:11.482Z`). Konflikte werden per Last-Write-Wins\nueber `(updatedAt, clientId)` aufgeloest.\n\nEnde-zu-Ende-Verschluesselung: Clients, die sie beherrschen, senden\nauf jedem Request `X-Spiski-Protocol: 2`. Verschluesselte Zeilen\ntragen `enc` (Chiffretext `v1.<nonce>.<chiffretext>`) statt der\nKlartext-Felder; der Server sieht nie einen Schluessel. Konten in\n`migrating`/`encrypted` – und nach Ablauf der Frist alle Konten –\nbekommen ohne den Header `426 upgrade-required` (ausser\n`DELETE /v1/me` und `GET /v1/health`).\n"
-  version: 1.1.0
+  description: "Synchronisiert Einkaufslisten und Artikel der Spiski-App zwischen\nGeraeten desselben Nutzers. Es gibt keinen klassischen Account:\ndie Authentifizierung erfolgt ueber eine client-generierte\nAccount-UUID als Bearer-Token.\n\nAlle Zeitstempel sind ISO-8601 in UTC mit Millisekunden\n(`2026-08-21T14:03:11.482Z`). Konflikte werden per Last-Write-Wins\nueber `(updatedAt, clientId)` aufgeloest.\n\nEnde-zu-Ende-Verschluesselung: Clients, die sie beherrschen, senden\nauf jedem Request `X-Spiski-Protocol: 2`. Verschluesselte Zeilen\ntragen `enc` (Chiffretext `v1.<nonce>.<chiffretext>`) statt der\nKlartext-Felder; der Server sieht nie einen Schluessel. Konten in\n`migrating`/`encrypted` – und nach Ablauf der Frist alle Konten –\nbekommen ohne den Header `426 upgrade-required` (ausser\n`DELETE /v1/me` und `GET /v1/health`).\n\nGeteilte Listen: Der Besitzer laedt ueber Einladungen ein, die nur\n**einmal** gelten und festlegen, was das Mitglied an den Artikeln\ndarf (abhaken, hinzufuegen, bearbeiten; lesen immer). Der Sync setzt\ndie Rechte je Zeile durch. Clients, die Rechte kennen, senden\n`X-Spiski-Protocol: 3`; nur sie koennen Einladungen mit\neingeschraenkten Rechten einloesen.\n"
+  version: 1.2.0
 servers:
   -
     url: /
@@ -149,6 +149,127 @@ paths:
               schema:
                 $ref: '#/components/schemas/Health'
       security: []
+  '/v1/lists/{id}/invites':
+    get:
+      tags:
+        - Sharing
+      summary: 'Offene Einladungen einer Liste'
+      description: 'Einladungen, die noch niemand eingeloest hat und die nicht abgelaufen sind. Nur der Besitzer.'
+      operationId: get_v1_list_invite_list
+      parameters:
+        -
+          name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: 'Offene Einladungen, aelteste zuerst'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InviteList'
+        '403':
+          description: 'Nur der Besitzer'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 'Liste unbekannt oder nicht sichtbar'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    post:
+      tags:
+        - Sharing
+      summary: 'Einladung erstellen'
+      description: "Legt eine Einladung mit den gewaehlten Rechten an. Nur der Besitzer. Der Link gilt **einmal**: Das erste Konto, das ihn einloest, wird Mitglied mit diesen Rechten. Offene Einladungen verfallen nach 7 Tagen.\n\nLesen darf jedes Mitglied; die drei Rechte sind frei kombinierbar. Fehlende Felder gelten als `true`."
+      operationId: post_v1_list_invite_create
+      parameters:
+        -
+          name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InviteRequest'
+      responses:
+        '201':
+          description: 'Einladung mit Code und Link'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invite'
+        '400':
+          description: 'Body ist kein JSON-Objekt oder ein Recht ist kein Boolean'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: 'Nur der Besitzer darf einladen'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 'Liste unbekannt oder nicht sichtbar'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 'Mitglieder und offene Einladungen erreichen zusammen die Grenze von 20'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  '/v1/lists/{id}/invites/{code}':
+    delete:
+      tags:
+        - Sharing
+      summary: 'Offene Einladung zurueckziehen'
+      description: 'Der Link wird ungueltig. Nur der Besitzer; eine schon eingeloeste Einladung laesst sich so nicht entfernen.'
+      operationId: delete_v1_list_invite_withdraw
+      parameters:
+        -
+          name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        -
+          name: code
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Zurueckgezogen
+        '403':
+          description: 'Nur der Besitzer'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 'Liste oder Einladung unbekannt, oder schon eingeloest'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /v1/live:
     get:
       tags:
@@ -173,8 +294,8 @@ paths:
     post:
       tags:
         - Sharing
-      summary: 'Teilen-Code einer Liste abrufen'
-      description: 'Liefert den Teilen-Code der Liste und legt ihn beim ersten Aufruf an. Nur der Besitzer. Der Code gilt, bis er erneuert oder das Teilen beendet wird.'
+      summary: 'Einladung mit allen Rechten abrufen (alte Apps)'
+      description: 'Fuer Apps von vor den Rechten: liefert eine offene Einladung mit allen Rechten und legt sie bei Bedarf an. Auch sie gilt nur einmal. Neue Apps nutzen `POST /v1/lists/{id}/invites`. Nur der Besitzer.'
       operationId: post_v1_list_share
       parameters:
         -
@@ -203,11 +324,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+      deprecated: true
     delete:
       tags:
         - Sharing
       summary: 'Teilen beenden'
-      description: 'Der Code wird ungueltig, alle Mitglieder verlieren den Zugriff und bekommen die Liste beim naechsten Sync als `revokedLists`. Nur der Besitzer.'
+      description: 'Alle Einladungen werden ungueltig, alle Mitglieder verlieren den Zugriff und bekommen die Liste beim naechsten Sync als `revokedLists`. Nur der Besitzer.'
       operationId: delete_v1_list_share_stop
       parameters:
         -
@@ -236,8 +358,8 @@ paths:
     post:
       tags:
         - Sharing
-      summary: 'Neuen Teilen-Code erzeugen'
-      description: 'Der bisherige Code wird ungueltig. Bestehende Mitglieder behalten ihren Zugriff. Nur der Besitzer.'
+      summary: 'Neue Einladung mit allen Rechten (alte Apps)'
+      description: 'Fuer Apps von vor den Rechten: zieht alle offenen Einladungen zurueck und legt eine neue mit allen Rechten an. Bestehende Mitglieder behalten ihren Zugriff. Nur der Besitzer.'
       operationId: post_v1_list_share_renew
       parameters:
         -
@@ -266,12 +388,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+      deprecated: true
   '/v1/lists/{id}/membership':
     delete:
       tags:
         - Sharing
       summary: 'Geteilte Liste verlassen'
-      description: 'Das eigene Konto verliert den Zugriff; die Liste kommt beim naechsten Sync als `revokedLists`.'
+      description: 'Das eigene Konto verliert den Zugriff; die Liste kommt beim naechsten Sync als `revokedLists`. Die eingeloeste Einladung verfaellt: Ein neuer Beitritt braucht eine neue.'
       operationId: delete_v1_list_leave
       parameters:
         -
@@ -300,8 +423,8 @@ paths:
     post:
       tags:
         - Sharing
-      summary: 'Einer geteilten Liste beitreten'
-      description: "Macht das eigene Konto zum Mitglied. Die Liste und ihre Artikel kommen mit dem naechsten Sync. Idempotent. Gross-/Kleinschreibung, Bindestriche und Leerzeichen im Code sind egal.\n\nVerschluesselte Listen: Besitzer und Mitglied muessen beide verschluesselt sein, und der Body traegt `wrappedKey` – den Listenschluessel aus dem Link-Fragment, mit dem eigenen Kontoschluessel verpackt. Ein erneuter Beitritt mit `wrappedKey` ersetzt den gespeicherten."
+      summary: 'Einladung einloesen'
+      description: "Macht das eigene Konto zum Mitglied, mit den Rechten der Einladung. Die Liste und ihre Artikel kommen mit dem naechsten Sync. Gross-/Kleinschreibung, Bindestriche und Leerzeichen im Code sind egal.\n\nJede Einladung gilt **einmal**: Sie wird an das erste Konto gebunden, das sie einloest. Dieses Konto (und der Besitzer) darf den Aufruf wiederholen, jedes andere bekommt `410`. Eine Einladung mit eingeschraenkten Rechten setzt `X-Spiski-Protocol: 3` voraus, sonst `426`.\n\nVerschluesselte Listen: Besitzer und Mitglied muessen beide verschluesselt sein, und der Body traegt `wrappedKey` – den Listenschluessel aus dem Link-Fragment, mit dem eigenen Kontoschluessel verpackt. Ein erneuter Beitritt mit `wrappedKey` ersetzt den gespeicherten."
       operationId: post_v1_share_join
       parameters:
         -
@@ -330,13 +453,25 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '404':
-          description: 'Code unbekannt oder nicht mehr gueltig'
+          description: 'Code unbekannt, abgelaufen oder zurueckgezogen'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '409':
           description: 'Zu viele Mitglieder bzw. geteilte Listen, oder `encryption-required` (Besitzer und Mitglied nicht im selben Verschluesselungszustand)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '410':
+          description: '`invite-used`: Die Einladung wurde schon von einem anderen Konto eingeloest'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '426':
+          description: '`upgrade-required`: Einladung mit eingeschraenkten Rechten, aber die App kennt keine Rechte'
           content:
             application/json:
               schema:
@@ -554,13 +689,14 @@ components:
             - role
             - memberCount
             - joinedAt
+            - permissions
           properties:
             serverVersion:
               description: 'Version aus dem Zaehler des abfragenden Kontos.'
               type: integer
               format: int64
             role:
-              description: "`member` = mit diesem Konto geteilt. Mitglieder duerfen Artikel aendern, die Liste selbst nur der Besitzer.\n"
+              description: "`member` = mit diesem Konto geteilt. Was ein Mitglied an den Artikeln aendern darf, steht in `permissions`; die Liste selbst aendert nur der Besitzer.\n"
               type: string
               enum:
                 - owner
@@ -574,7 +710,26 @@ components:
               type: string
               format: date-time
               nullable: true
+            permissions:
+              $ref: '#/components/schemas/Permissions'
           type: object
+    Permissions:
+      description: "Was das abfragende Konto an den Artikeln der Liste aendern darf. Beim Besitzer immer alles `true`, bei einem Mitglied die Rechte seiner Einladung. Lesen ist kein Recht: Jedes Mitglied bekommt alle Zeilen. Wird nie gepusht.\n\nDer Server setzt die Rechte je gepushtem Artikel durch. Ein neuer Artikel braucht `add`. Von einem bestehenden uebernimmt er nur die Felder, die das Konto aendern darf (`check`: `isChecked`; `edit`: Inhalt, `sortOrder`, `deletedAt`, `movedAt`, `listId`), der Rest bleibt Serverstand und kommt im Echo zurueck. Aendert der Push kein erlaubtes Feld, wird er mit `forbidden` abgelehnt.\n"
+      required:
+        - check
+        - add
+        - edit
+      properties:
+        check:
+          description: 'Haken setzen und entfernen.'
+          type: boolean
+        add:
+          description: 'Neue Artikel anlegen.'
+          type: boolean
+        edit:
+          description: 'Bestehende Artikel aendern, loeschen, umsortieren, verschieben.'
+          type: boolean
+      type: object
     ItemState:
       description: 'Der autoritative Serverstand eines Artikels.'
       allOf:
@@ -604,7 +759,7 @@ components:
         accepted:
           type: boolean
         reason:
-          description: 'Nur bei `accepted = false` gesetzt.'
+          description: "Nur bei `accepted = false` gesetzt. `forbidden`: Ein Mitglied hat die Liste selbst geaendert, oder ihm fehlt das Recht fuer diesen Artikel (siehe `Permissions`).\n"
           type: string
           enum:
             - stale
@@ -737,6 +892,64 @@ components:
           format: uri
           example: 'https://spiski.r3wald.net/join/K3M9QZ7T2B8XWPRC4N6DHJFA'
       type: object
+    InviteRequest:
+      description: 'Rechte der Einladung. Fehlende Felder gelten als `true`.'
+      properties:
+        canCheck:
+          description: 'Darf abhaken.'
+          type: boolean
+          default: true
+        canAdd:
+          description: 'Darf Eintraege hinzufuegen.'
+          type: boolean
+          default: true
+        canEdit:
+          description: 'Darf Eintraege bearbeiten.'
+          type: boolean
+          default: true
+      type: object
+    Invite:
+      description: 'Eine offene Einladung. Der Link gilt genau einmal.'
+      required:
+        - code
+        - url
+        - createdAt
+        - expiresAt
+        - canCheck
+        - canAdd
+        - canEdit
+      properties:
+        code:
+          description: '24 Zeichen Crockford-Base32, 120 Bit.'
+          type: string
+          example: K3M9QZ7T2B8XWPRC4N6DHJFA
+        url:
+          type: string
+          format: uri
+          example: 'https://spiski.r3wald.net/join/K3M9QZ7T2B8XWPRC4N6DHJFA'
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          description: 'Bis dahin laesst sich die Einladung einloesen (7 Tage).'
+          type: string
+          format: date-time
+        canCheck:
+          type: boolean
+        canAdd:
+          type: boolean
+        canEdit:
+          type: boolean
+      type: object
+    InviteList:
+      required:
+        - invites
+      properties:
+        invites:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invite'
+      type: object
     JoinRequest:
       description: 'Nur fuer verschluesselte Listen noetig; sonst darf der Body fehlen.'
       properties:
@@ -816,7 +1029,7 @@ components:
         version:
           description: 'Version der API (wie in `info.version` dieser Beschreibung).'
           type: string
-          example: 1.1.0
+          example: 1.2.0
       type: object
   parameters:
     ProtocolHeader:

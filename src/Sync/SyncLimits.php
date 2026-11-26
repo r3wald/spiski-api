@@ -21,8 +21,14 @@ final class SyncLimits
     public const MAX_LISTS_PER_USER = 200;
     public const MAX_ITEMS_PER_USER = 5000;
 
-    /** Mitglieder je geteilter Liste, ohne den Besitzer (CLAUDE.md 12). */
+    /**
+     * Mitglieder je geteilter Liste, ohne den Besitzer (CLAUDE.md 12). Offene
+     * Einladungen zaehlen beim Anlegen mit (CLAUDE.md 15).
+     */
     public const MAX_MEMBERS_PER_LIST = 20;
+
+    /** So lange laesst sich eine offene Einladung einloesen. */
+    public const INVITE_TTL = 'P7D';
 
     /** Geteilte Listen, denen ein Konto als Mitglied angehoert. */
     public const MAX_MEMBERSHIPS_PER_USER = 100;
