@@ -16,6 +16,7 @@
       --muted: #4f625f;
       --border: #dbe4e1;
       --accent: #0f766e;
+      --on-accent: #ffffff;
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -25,6 +26,7 @@
         --muted: #9db0ac;
         --border: #263634;
         --accent: #2dd4bf;
+        --on-accent: #062b27;
       }
     }
     * { box-sizing: border-box; }
@@ -58,16 +60,42 @@
     .tagline { margin: 0 0 20px; color: var(--accent); font-weight: 600; }
     p { margin: 0 0 12px; color: var(--muted); }
     p:last-child { margin-bottom: 0; }
-      .code {
-      margin: 8px 0 16px;
-      padding: 12px;
+    .code-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 8px 0 4px;
+      padding: 8px 8px 8px 12px;
       border: 1px dashed var(--border);
       border-radius: 10px;
+    }
+    .code {
+      flex: 1;
+      min-width: 0;
+      margin: 0;
       font: 600 1.1rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
       letter-spacing: 0.04em;
       color: var(--text);
       word-break: break-all;
+      text-align: left;
     }
+    .copy {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 40px;
+      padding: 6px 12px;
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font: 600 0.875rem/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      cursor: pointer;
+    }
+    .copy svg { width: 16px; height: 16px; }
+    .copy:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    .copy-hint { min-height: 1.4em; margin: 0 0 16px; font-size: 0.875rem; }
     ol { text-align: left; color: var(--muted); padding-left: 1.25rem; margin: 0 0 12px; }
     li { margin-bottom: 6px; }
     a { color: var(--accent); font-weight: 600; }
@@ -96,9 +124,20 @@
       <li>spiski installieren und öffnen.</li>
       <li>In der Listenübersicht oben auf das Personen-Symbol mit Plus tippen
         („Geteilte Liste hinzufügen“).</li>
-      <li>Diesen Code eingeben:</li>
+      <li>Den Code hier kopieren und dort einfügen:</li>
     </ol>
-    <p class="code" id="code">(steht am Ende des Links nach /join/)</p>
+    <div class="code-row">
+      <p class="code" id="code">(steht am Ende des Links nach /join/)</p>
+      <!-- Ohne JavaScript ausgeblendet: Kopieren geht nur per Skript (join.js). -->
+      <button type="button" class="copy" id="copy" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round">
+          <rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>
+        </svg>
+        <span id="copy-label">Kopieren</span>
+      </button>
+    </div>
+    <p class="copy-hint" id="copy-hint" role="status" aria-live="polite"></p>
     <p>Ohne App: <a id="web" href="/app/">Liste im Browser öffnen</a></p>
   </main>
   <script src="/join.js"></script>
