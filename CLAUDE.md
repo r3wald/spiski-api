@@ -566,7 +566,7 @@ Der Server soll von den Listen nur Chiffretext halten. Verschlüsselt wird auf d
 | Teilen | `ShareService::join` (Zustände, `wrappedKey`), `detachForEncryption` (für `begin` und den direkten `commit`) |
 | Frist-Job | `bin/console app:purge-plaintext [--dry-run]` (`App\Command\PurgePlaintextCommand`): nur nach der Frist, nur `plaintext`-Konten; `migrating` bleibt unberührt |
 | Admin, Status | `name: null` + `encrypted: true` + `encryptionState`; Statuszähler `statistics.encryption` |
-| Teilen-Seite | `public/join.js` hängt `#k=…&l=…` (Listenschlüssel und Listen-ID) an den Verweis zur Web-App |
+| Teilen-Seite | `public/join.js` hängt `#k=…&l=…` (Listenschlüssel und Listen-ID) an den Verweis zur Web-App. Der Knopf „Kopieren“ neben dem Code kopiert bei einem Link mit Schlüssel den **vollständigen Link** (nur damit lässt sich eine verschlüsselte Liste in der App einlösen), sonst den Code |
 | Tests | `tests/Functional/EncryptionTest.php` |
 
 Mit API-Version 1.1.0 eingeführt. Phasen der App und Testliste: `app/docs/07-verschluesselung.md`.
