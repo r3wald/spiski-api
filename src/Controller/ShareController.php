@@ -9,6 +9,7 @@ use App\Encryption\ClientProtocol;
 use App\Entity\User;
 use App\Exception\ApiProblemException;
 use App\Http\JsonBody;
+use App\Sharing\Redemption;
 use App\Sharing\ShareService;
 use OpenApi\Attributes as OA;
 use Symfony\Component\Clock\ClockInterface;
@@ -197,9 +198,7 @@ final class ShareController
         return new JsonResponse(['listId' => $this->shares->join(
             $user,
             $code,
-            $this->clock->now(),
-            $this->wrappedKey($request),
-            ClientProtocol::fromRequest($request),
+            new Redemption($this->clock->now(), $this->wrappedKey($request), ClientProtocol::fromRequest($request)),
         )]);
     }
 

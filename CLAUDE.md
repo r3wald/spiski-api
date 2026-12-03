@@ -237,7 +237,9 @@ Die UUID + synchronisierte Listendaten sind einer Person zuordenbar und gelten d
 | `POST` | `/v1/lists/{id}/share/renew` | ja | Für ältere Apps: offene Einladungen zurückziehen, neue mit allen Rechten (nur Besitzer) |
 | `DELETE` | `/v1/lists/{id}/share` | ja | Teilen beenden, alle Mitglieder verlieren den Zugriff, alle Einladungen ungültig |
 | `DELETE` | `/v1/lists/{id}/membership` | ja | Geteilte Liste verlassen |
-| `POST` | `/v1/shares/{code}` | ja | Einladung einlösen, **einmalig** (verschlüsselt: Body `{"wrappedKey"}`) |
+| `POST` | `/v1/shares/{code}` | ja | Einladung einlösen, **einmalig** (verschlüsselt: Body `{"wrappedKey"}`); nicht für Kurzlinks |
+| `POST` | `/v1/short-invites/{shortId}` | ja | Kurzlink: verschlüsseltes Päckchen abrufen, nur mit Nachweis (Abschnitt 16) |
+| `POST` | `/v1/short-invites/{shortId}/join` | ja | Kurzlink einlösen, einmalig, mit Nachweis und `wrappedKey` (Abschnitt 16) |
 | `GET` | `/v1/me/encryption` | ja | Verschlüsselungszustand und `keyCheck`, siehe Abschnitt 14 |
 | `POST` | `/v1/me/encryption/begin` | ja | Umstellung beginnen (löst alle Teilen-Beziehungen) |
 | `POST` | `/v1/me/encryption/commit` | ja | Umstellung abschließen |
@@ -299,6 +301,7 @@ api/
       AdminController.php
       EncryptionController.php    // /v1/me/encryption[/begin|/commit]
       InviteController.php        // /v1/lists/{id}/invites: Einladungen mit Rechten (Abschnitt 15)
+      ShortInviteController.php   // /v1/short-invites/{shortId}: Kurzlinks abrufen und einloesen (Abschnitt 16)
       ShareController.php         // beitreten, verlassen, Teilen beenden; share[/renew] fuer aeltere Apps
       SyncController.php
       AccountController.php
@@ -327,6 +330,8 @@ api/
       Permissions.php          // abhaken, hinzufuegen, bearbeiten (Abschnitt 15)
       ItemPolicy.php           // darf das Konto diesen Artikel pushen?
       ItemMask.php             // Feldmaske: welche Felder eines Pushs geschrieben werden
+      ShortLink.php            // Kurzlink: Kennung, Nachweis, verschluesseltes Paeckchen (Abschnitt 16)
+      Redemption.php           // was zu einem Beitritt gehoert (Zeit, wrappedKey, Protokoll)
     Security/
       UuidBearerAuthenticator.php
       AdminTokenAuthenticator.php
@@ -443,7 +448,7 @@ Einzelne Listen lassen sich mit anderen Konten teilen. Das ist etwas anderes als
 | Thema | Entscheidung |
 |---|---|
 | Rechte | Was ein Mitglied an den **Artikeln** darf (abhaken, hinzufügen, bearbeiten), legt seine Einladung fest; lesen darf es immer (Abschnitt 15). Die Liste selbst (Name, Farbe, Reihenfolge, Löschen) ändert nur der Besitzer; ein Listen-Push eines Mitglieds wird mit `reason: "forbidden"` abgelehnt, das Echo liefert den Serverstand |
-| Teilen-Code | 24 Zeichen Crockford-Base32 (120 Bit, `list_invite.code`), **unabhängig von der Account-UUID** – wer eine Liste teilt, gibt nicht den Zugang zu seinen anderen Listen preis. Jeder Code ist eine **Einladung für genau ein Konto** und verfällt offen nach 7 Tagen (Abschnitt 15). Beim Einlösen zählen Groß-/Kleinschreibung, Bindestriche, Leerzeichen und die Verwechslungen O/0, I/L/1 nicht |
+| Teilen-Code | 24 Zeichen Crockford-Base32 (120 Bit, `list_invite.code`), **unabhängig von der Account-UUID** – wer eine Liste teilt, gibt nicht den Zugang zu seinen anderen Listen preis. Jeder Code ist eine **Einladung für genau ein Konto** und verfällt offen nach 24 Stunden (Abschnitt 15, 16). Neue Apps verschicken statt des Codes einen Kurzlink (Abschnitt 16). Beim Einlösen zählen Groß-/Kleinschreibung, Bindestriche, Leerzeichen und die Verwechslungen O/0, I/L/1 nicht |
 | Link | `https://<host>/join/<code>`. Mit installierter App öffnet Android ihn direkt (App Link, `public/.well-known/assetlinks.json`); sonst liefert FrankenPHP eine statische Anleitung (`public/join.html`) |
 | Kontingent | Zählt beim Besitzer: `shopping_item.user_id` ist immer der Besitzer der Liste, auch wenn ein Mitglied den Artikel angelegt hat |
 | Grenzen | 20 Mitglieder je Liste, 100 Mitgliedschaften je Konto, 30 Beitrittsversuche pro Stunde und Konto |
@@ -582,7 +587,7 @@ Der Besitzer legt je Einladung fest, was ein Mitglied an den Artikeln darf, und 
 | Rechte | Drei, frei kombinierbar: `check` (abhaken), `add` (Artikel anlegen), `edit` (Inhalt, Reihenfolge, Löschen, Verschieben). **Lesen ist kein Recht:** Jedes Mitglied bekommt alle Zeilen. Der Besitzer hat immer alle; nur er lädt ein |
 | Wo sie hängen | An der Einladung, nach dem Einlösen an der Mitgliedschaft. Standard alles `true`: Mitglieder aus der Zeit davor behalten alle Rechte |
 | Einmal-Link | Die Einladung wird beim ersten Beitritt an **dieses Konto gebunden** (`redeemed_by_id`), nicht gelöscht: Dasselbe Konto darf wiederholen (Antwort verloren, zweites Gerät mit neuem `wrappedKey`), jedes andere bekommt `410 invite-used`. Wer schon Zugriff hat (Besitzer, Mitglied), verbraucht keine Einladung |
-| Ablauf | Offene Einladungen verfallen nach 7 Tagen (`SyncLimits::INVITE_TTL`). Abgelaufene räumt das Anlegen der nächsten weg; einen Wartungs-Job gibt es nicht |
+| Ablauf | Offene Einladungen verfallen nach 24 Stunden (`SyncLimits::INVITE_TTL`; bis API 1.2.0: 7 Tage). Abgelaufene räumt das Anlegen der nächsten weg; einen Wartungs-Job gibt es nicht |
 | Grenze | Mitglieder plus offene Einladungen je Liste höchstens 20 (`MAX_MEMBERS_PER_LIST`), sonst `409` beim Anlegen |
 | Durchsetzung | Nur auf dem Server, je gepushtem Artikel. Kryptografisch unterscheidet nichts zwischen Lesen und Schreiben: Jedes Mitglied hat den Listenschlüssel |
 | Bestehende Artikel | **Feldmaske** statt Ablehnung: Geschrieben werden nur die Felder, die das Konto ändern darf, der Rest bleibt Serverstand und kommt im Echo zurück |
@@ -643,3 +648,44 @@ Austritt und „Teilen beenden" löschen die zugehörigen Einladungen; ein neuer
 | Durchsetzung | `App\Sharing\ItemPolicy`, `ItemMask`, aufgerufen aus `SyncService::pushItems` |
 | Migration | `migrations/Version20261122213456.php` |
 | Tests | `tests/Functional/InviteTest.php`, `PermissionTest.php`, `PermissionMatrixTest.php` (alle acht Kombinationen), `SharingTest.php`, `EncryptionTest::testCheckOnlyMemberCannotReplaceTheCiphertext` |
+
+## 16. Kurzlinks für Einladungen
+
+Einladungen sind kurze, lesbare Links: `https://spiski.r3wald.net/j#KQ7M-4TDX-9PWB-3HMN-R2AF`, gültig einmal und 24 Stunden. Konzept, Kryptografie und App-Seite: [`app/docs/09-kurzlinks.md`](../app/docs/09-kurzlinks.md); hier die Folgen für den Server. API-Version 1.3.0.
+
+### Entscheidungen
+
+| Thema | Entscheidung |
+|---|---|
+| Format | Alles hinter der Raute: 8 Zeichen **Kennung** (40 Bit) + 12 Zeichen **Geheimnis** (60 Bit), Crockford-Base32. Beim Öffnen und bei Link-Vorschauen kommt beim Server nur `/j` an |
+| Was der Server sieht | Kennung, SHA-256 des **Nachweises** und das **Päckchen** (Listenschlüssel und Listen-ID, verschlüsselt mit einem aus dem Geheimnis abgeleiteten Schlüssel). Nachweis und Schlüssel sind getrennte Hälften einer PBKDF2-Ableitung; aus dem einen folgt der andere nicht. Das Geheimnis sieht der Server nie |
+| Einladung | Ein Kurzlink ist eine gewöhnliche Einladung (Abschnitt 15) mit drei zusätzlichen Spalten: einmalig, Rechte, Grenzen, Zurückziehen wie dort |
+| Frist | 24 Stunden für **alle** neuen Einladungen (`SyncLimits::INVITE_TTL = PT24H`), auch für lange Links alter Apps |
+| Nachweis | Abrufen und Einlösen nur mit dem Nachweis; unbekannte Kennung und falscher Nachweis sind beide `404`. Wer nur die Kennung errät, kann die Einladung weder lesen noch verbrauchen |
+| Code allein | `POST /v1/shares/{code}` mit dem Code einer Kurzlink-Einladung: `404` |
+| Alte Apps | Liste der offenen Einladungen ohne Kurzlinks bei Protokoll < 4 (`ClientProtocol::SHORT_LINKS`); der Alias `share` liefert nie einen Kurzlink-Code |
+
+### Datenmodell
+
+`list_invite`: `short_id` (8 Zeichen, eindeutig, `NULL` bei langen Links), `proof_hash` (SHA-256 hex), `sealed` (≤ 256 Zeichen, beim Einlösen geleert). Migration `Version20261203222919`.
+
+### Endpunkte
+
+- `POST /v1/lists/{id}/invites` nimmt zusätzlich `short: {id, proof, sealed}`; Antwort mit `shortId` und `url` = `https://<host>/j`. Kennung vergeben → `409` (die App würfelt neu).
+- `POST /v1/short-invites/{shortId}` `{proof}` → `{sealed}`; verbraucht nichts. `404`/`410` wie beim Beitritt.
+- `POST /v1/short-invites/{shortId}/join` `{proof, wrappedKey}` → `{listId}`; intern `ShareService::join` mit `viaShortLink`, damit idempotent für dasselbe Konto und einmalig für alle anderen.
+- Beide zählen zum Limit `share_join` (30/h je Konto).
+
+### Browserseite
+
+`public/j.html` und `public/j.js`, in beiden Caddyfiles `handle /j` (gleiche CSP wie `/join/*`). Die Seite liest das Fragment, zeigt den Link mit „Link kopieren“ und verweist auf die Web-App (`/app/j#…`). Fehlt das Fragment, sagt sie „Link unvollständig“.
+
+### Umsetzung
+
+| Teil | Wo |
+|---|---|
+| Wertobjekt, Prüfen der Felder | `App\Sharing\ShortLink` |
+| Anlegen, Abrufen, Einlösen | `ShareService::createInvite` (mit `ShortLink`), `shortInvitePackage`, `joinShort`; `Redemption` bündelt Zeit, `wrappedKey` und Protokoll |
+| Controller | `InviteController` (Feld `short`), `ShortInviteController` |
+| Tests | `tests/Functional/ShortInviteTest.php` |
+

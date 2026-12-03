@@ -2,7 +2,7 @@ openapi: 3.0.0
 info:
   title: 'Spiski Sync API'
   description: "Synchronisiert die Listen der Spiski-App und ihre Eintraege zwischen\nGeraeten desselben Nutzers: Einkaufslisten, Todo-Listen, Checklisten\nund jede andere Liste. Der Server unterscheidet sie nicht. Aus der\nAnfangszeit heissen die Zeilen einer Liste im Protokoll \"items\" und\nin dieser Beschreibung \"Artikel\"; gemeint ist jeder Eintrag.\n\nEs gibt keinen klassischen Account:\ndie Authentifizierung erfolgt ueber eine client-generierte\nAccount-UUID als Bearer-Token.\n\nAlle Zeitstempel sind ISO-8601 in UTC mit Millisekunden\n(`2026-08-21T14:03:11.482Z`). Konflikte werden per Last-Write-Wins\nueber `(updatedAt, clientId)` aufgeloest.\n\nEnde-zu-Ende-Verschluesselung: Clients, die sie beherrschen, senden\nauf jedem Request `X-Spiski-Protocol: 2`. Verschluesselte Zeilen\ntragen `enc` (Chiffretext `v1.<nonce>.<chiffretext>`) statt der\nKlartext-Felder; der Server sieht nie einen Schluessel. Konten in\n`migrating`/`encrypted` – und nach Ablauf der Frist alle Konten –\nbekommen ohne den Header `426 upgrade-required` (ausser\n`DELETE /v1/me` und `GET /v1/health`).\n\nGeteilte Listen: Der Besitzer laedt ueber Einladungen ein, die nur\n**einmal** gelten und festlegen, was das Mitglied an den Artikeln\ndarf (abhaken, hinzufuegen, bearbeiten; lesen immer). Der Sync setzt\ndie Rechte je Zeile durch. Clients, die Rechte kennen, senden\n`X-Spiski-Protocol: 3`; nur sie koennen Einladungen mit\neingeschraenkten Rechten einloesen.\n"
-  version: 1.2.0
+  version: 1.3.0
 servers:
   -
     url: /
@@ -187,7 +187,7 @@ paths:
       tags:
         - Sharing
       summary: 'Einladung erstellen'
-      description: "Legt eine Einladung mit den gewaehlten Rechten an. Nur der Besitzer. Der Link gilt **einmal**: Das erste Konto, das ihn einloest, wird Mitglied mit diesen Rechten. Offene Einladungen verfallen nach 7 Tagen.\n\nLesen darf jedes Mitglied; die drei Rechte sind frei kombinierbar. Fehlende Felder gelten als `true`."
+      description: "Legt eine Einladung mit den gewaehlten Rechten an. Nur der Besitzer. Der Link gilt **einmal**: Das erste Konto, das ihn einloest, wird Mitglied mit diesen Rechten. Offene Einladungen verfallen nach 24 Stunden.\n\nMit `short` entsteht ein **Kurzlink** (`https://<host>/j#<Kennung><Geheimnis>`): Die App erzeugt Kennung und Geheimnis, schickt aber nur die Kennung, einen Nachweis und das verschluesselte Paeckchen (Listenschluessel und Listen-ID). Eingeloest wird ueber `/v1/short-invites/{shortId}`; der Code allein reicht dann nicht.\n\nLesen darf jedes Mitglied; die drei Rechte sind frei kombinierbar. Fehlende Felder gelten als `true`."
       operationId: post_v1_list_invite_create
       parameters:
         -
@@ -229,7 +229,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '409':
-          description: 'Mitglieder und offene Einladungen erreichen zusammen die Grenze von 20'
+          description: 'Mitglieder und offene Einladungen erreichen zusammen die Grenze von 20, oder die Kurzlink-Kennung ist schon vergeben (neu wuerfeln)'
           content:
             application/json:
               schema:
@@ -472,6 +472,114 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '426':
           description: '`upgrade-required`: Einladung mit eingeschraenkten Rechten, aber die App kennt keine Rechte'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 'Zu viele Versuche, siehe Retry-After'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  '/v1/short-invites/{shortId}':
+    post:
+      tags:
+        - Sharing
+      summary: 'Paeckchen eines Kurzlinks abrufen'
+      description: 'Liefert das verschluesselte Paeckchen (Listenschluessel und Listen-ID). Braucht den Nachweis aus dem Geheimnis des Links; verbraucht die Einladung nicht. Zaehlt zum Limit der Beitrittsversuche.'
+      operationId: post_v1_short_invite_package
+      parameters:
+        -
+          name: shortId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShortInviteProof'
+      responses:
+        '200':
+          description: 'Das Paeckchen'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShortInvitePackage'
+        '400':
+          description: 'Nachweis fehlt oder hat das falsche Format'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 'Kennung unbekannt, Nachweis falsch, abgelaufen oder zurueckgezogen'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '410':
+          description: '`invite-used`: schon eingeloest'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 'Zu viele Versuche, siehe Retry-After'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  '/v1/short-invites/{shortId}/join':
+    post:
+      tags:
+        - Sharing
+      summary: 'Kurzlink einloesen'
+      description: 'Wie `POST /v1/shares/{code}`, aber ueber Kennung und Nachweis. Gilt einmal; dasselbe Konto darf wiederholen. `wrappedKey` ist der Listenschluessel aus dem Paeckchen, mit dem eigenen Kontoschluessel verpackt.'
+      operationId: post_v1_short_invite_join
+      parameters:
+        -
+          name: shortId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShortInviteJoin'
+      responses:
+        '200':
+          description: Beigetreten
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JoinResult'
+        '400':
+          description: 'Nachweis oder `wrappedKey` fehlt oder hat das falsche Format'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 'Kennung unbekannt, Nachweis falsch, abgelaufen oder zurueckgezogen'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 'Zu viele Mitglieder bzw. geteilte Listen, oder `encryption-required`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '410':
+          description: '`invite-used`: von einem anderen Konto eingeloest'
           content:
             application/json:
               schema:
@@ -907,12 +1015,66 @@ components:
           description: 'Darf Eintraege bearbeiten.'
           type: boolean
           default: true
+        short:
+          $ref: '#/components/schemas/ShortLink'
+      type: object
+    ShortLink:
+      description: "Kurzlink `https://<host>/j#<Kennung><Geheimnis>`. Die App erzeugt Kennung (8 Zeichen) und Geheimnis (12 Zeichen) und leitet aus dem Geheimnis mit PBKDF2 zwei Werte ab. Der Server bekommt nur die Kennung, den Nachweis und das damit verschluesselte Paeckchen; das Geheimnis sieht er nie.\n"
+      required:
+        - id
+        - proof
+        - sealed
+      properties:
+        id:
+          description: 'Kennung, Crockford-Base32 (40 Bit).'
+          type: string
+          pattern: '^[0-9A-HJKMNP-TV-Z]{8}$'
+        proof:
+          description: 'Nachweis der Kenntnis des Geheimnisses, 32 Byte base64url. Der Server speichert nur den SHA-256.'
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        sealed:
+          description: 'Listenschluessel und Listen-ID, mit dem anderen abgeleiteten Wert verschluesselt.'
+          type: string
+          pattern: '^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$'
+          maxLength: 256
+      type: object
+    ShortInviteProof:
+      required:
+        - proof
+      properties:
+        proof:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+      type: object
+    ShortInvitePackage:
+      required:
+        - sealed
+      properties:
+        sealed:
+          description: 'Das verschluesselte Paeckchen aus `ShortLink.sealed`.'
+          type: string
+      type: object
+    ShortInviteJoin:
+      required:
+        - proof
+        - wrappedKey
+      properties:
+        proof:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        wrappedKey:
+          description: 'Listenschluessel aus dem Paeckchen, mit dem eigenen Kontoschluessel verpackt.'
+          type: string
+          pattern: '^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$'
+          maxLength: 256
       type: object
     Invite:
       description: 'Eine offene Einladung. Der Link gilt genau einmal.'
       required:
         - code
         - url
+        - shortId
         - createdAt
         - expiresAt
         - canCheck
@@ -924,14 +1086,19 @@ components:
           type: string
           example: K3M9QZ7T2B8XWPRC4N6DHJFA
         url:
+          description: "Langer Link `/join/<code>`, bei einem Kurzlink nur `https://<host>/j` (die App haengt `#<Kennung><Geheimnis>` an).\n"
           type: string
           format: uri
           example: 'https://spiski.r3wald.net/join/K3M9QZ7T2B8XWPRC4N6DHJFA'
+        shortId:
+          description: 'Kennung des Kurzlinks, `null` bei langen Links.'
+          type: string
+          nullable: true
         createdAt:
           type: string
           format: date-time
         expiresAt:
-          description: 'Bis dahin laesst sich die Einladung einloesen (7 Tage).'
+          description: 'Bis dahin laesst sich die Einladung einloesen (24 Stunden).'
           type: string
           format: date-time
         canCheck:
@@ -1029,7 +1196,7 @@ components:
         version:
           description: 'Version der API (wie in `info.version` dieser Beschreibung).'
           type: string
-          example: 1.2.0
+          example: 1.3.0
       type: object
   parameters:
     ProtocolHeader:

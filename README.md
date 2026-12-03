@@ -76,6 +76,8 @@ curl -s -X POST localhost:8081/v1/sync \
 | `DELETE` | `/v1/me` | Bearer |
 | `POST`, `GET` | `/v1/lists/{id}/invites` | Bearer (Einladung mit Rechten anlegen, offene auflisten) |
 | `DELETE` | `/v1/lists/{id}/invites/{code}` | Bearer (offene Einladung zurückziehen) |
+| `POST` | `/v1/short-invites/{shortId}`, `/v1/short-invites/{shortId}/join` | Bearer (Kurzlink abrufen bzw. einlösen, mit Nachweis) |
+| `GET` | `/j` | – (statische Seite, Kurzlink; alles Weitere steht hinter `#`) |
 | `POST` | `/v1/lists/{id}/share`, `/v1/lists/{id}/share/renew` | Bearer (für ältere Apps: Einladung mit allen Rechten) |
 | `DELETE` | `/v1/lists/{id}/share`, `/v1/lists/{id}/membership` | Bearer |
 | `POST` | `/v1/shares/{code}` | Bearer |

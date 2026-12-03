@@ -14,5 +14,7 @@ final class Invite
         public readonly Permissions $permissions,
         public readonly \DateTimeImmutable $createdAt,
         public readonly \DateTimeImmutable $expiresAt,
+        /** Kennung des Kurzlinks (CLAUDE.md 16), `null` bei langen Links. */
+        public readonly ?string $shortId = null,
     ) {}
 }

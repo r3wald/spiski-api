@@ -27,8 +27,11 @@ final class SyncLimits
      */
     public const MAX_MEMBERS_PER_LIST = 20;
 
-    /** So lange laesst sich eine offene Einladung einloesen. */
-    public const INVITE_TTL = 'P7D';
+    /**
+     * So lange laesst sich eine offene Einladung einloesen (CLAUDE.md 16):
+     * 24 Stunden, fuer Kurzlinks und lange Links gleich.
+     */
+    public const INVITE_TTL = 'PT24H';
 
     /** Geteilte Listen, denen ein Konto als Mitglied angehoert. */
     public const MAX_MEMBERSHIPS_PER_USER = 100;

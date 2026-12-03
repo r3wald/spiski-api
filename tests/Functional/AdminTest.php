@@ -741,7 +741,7 @@ final class AdminTest extends ApiTestCase
         $response = $this->client->getResponse();
         self::assertSame(200, $response->getStatusCode(), (string) $response->getContent());
 
-        /** @var array<string, mixed> $decoded */
+        /** @var array<string, mixed> */
         return json_decode((string) $response->getContent(), true, 512, \JSON_THROW_ON_ERROR);
     }
 

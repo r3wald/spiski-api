@@ -43,7 +43,7 @@ final class InviteTest extends SharingTestCase
         self::assertSame($this->listId, $this->joinWithCode($this->member, $code));
     }
 
-    public function testInviteDefaultsToAllPermissionsAndExpiresAfterAWeek(): void
+    public function testInviteDefaultsToAllPermissionsAndExpiresAfterADay(): void
     {
         $invite = $this->invite();
 
@@ -56,7 +56,7 @@ final class InviteTest extends SharingTestCase
         $lifetime =
             new \DateTimeImmutable($invite['expiresAt'])->getTimestamp()
             - new \DateTimeImmutable($invite['createdAt'])->getTimestamp();
-        self::assertSame(7 * 86_400, $lifetime);
+        self::assertSame(86_400, $lifetime, 'Einladungen gelten 24 Stunden (CLAUDE.md 16).');
     }
 
     public function testOnlyTheOwnerInvitesAndPermissionsMustBeBooleans(): void

@@ -46,9 +46,20 @@ final class ShareService
      * nicht ueberschreiten: Sonst liessen sich mehr Links verteilen, als je
      * eingeloest werden koennen.
      */
-    public function createInvite(User $user, string $listId, Permissions $permissions, \DateTimeImmutable $now): Invite
-    {
-        return $this->transactional(function (Connection $connection) use ($user, $listId, $permissions, $now): Invite {
+    public function createInvite(
+        User $user,
+        string $listId,
+        Permissions $permissions,
+        \DateTimeImmutable $now,
+        ?ShortLink $short = null,
+    ): Invite {
+        return $this->transactional(function (Connection $connection) use (
+            $user,
+            $listId,
+            $permissions,
+            $now,
+            $short,
+        ): Invite {
             $audience = $this->requireOwner($user, $listId);
             $this->purgeExpired($connection, $now);
 
@@ -62,8 +73,51 @@ final class ShareService
                 );
             }
 
-            return $this->storeInvite($connection, $listId, $permissions, $now);
+            // Die App erzeugt die Kennung; ist sie (sehr selten) schon vergeben,
+            // wuerfelt sie neu.
+            if (
+                null !== $short
+                && false !== $connection->fetchOne('SELECT 1 FROM list_invite WHERE short_id = :id', [
+                    'id' => $short->id,
+                ])
+            ) {
+                throw ApiProblemException::conflict('Diese Kurzlink-Kennung ist schon vergeben.');
+            }
+
+            return $this->storeInvite($connection, $listId, $permissions, $now, $short);
         });
+    }
+
+    /**
+     * Das verschluesselte Paeckchen eines Kurzlinks (CLAUDE.md 16), fuer den
+     * Beitretenden. Nur mit dem Nachweis aus dem Geheimnis; die Einladung wird
+     * dabei nicht verbraucht.
+     */
+    public function shortInvitePackage(string $shortId, string $proof, \DateTimeImmutable $now): string
+    {
+        return $this->transactional(function (Connection $connection) use ($shortId, $proof, $now): string {
+            $row = $this->findShortInvite($connection, $shortId, $proof);
+            if (null !== $row['redeemed_by_id'] || null === $row['sealed']) {
+                throw ApiProblemException::inviteUsed('Dieser Link wurde bereits verwendet.');
+            }
+            if (new \DateTimeImmutable($row['expires_at']) <= $now) {
+                throw ApiProblemException::notFound('Unbekannter oder nicht mehr gueltiger Link.');
+            }
+
+            return $row['sealed'];
+        });
+    }
+
+    /**
+     * Einen Kurzlink einloesen: wie join(), aber ueber Kennung und Nachweis.
+     */
+    public function joinShort(User $user, string $shortId, string $proof, Redemption $redemption): string
+    {
+        $code = $this->transactional(
+            fn(Connection $connection): string => $this->findShortInvite($connection, $shortId, $proof)['code'],
+        );
+
+        return $this->join($user, $code, $redemption, viaShortLink: true);
     }
 
     /**
@@ -71,19 +125,26 @@ final class ShareService
      *
      * @return list<Invite>
      */
-    public function invites(User $user, string $listId, \DateTimeImmutable $now): array
-    {
-        return $this->transactional(function (Connection $connection) use ($user, $listId, $now): array {
+    public function invites(
+        User $user,
+        string $listId,
+        \DateTimeImmutable $now,
+        int $protocol = ClientProtocol::SHORT_LINKS,
+    ): array {
+        return $this->transactional(function (Connection $connection) use ($user, $listId, $now, $protocol): array {
             $this->requireOwner($user, $listId);
 
-            /** @var list<array{code: string, can_check: mixed, can_add: mixed, can_edit: mixed, created_at: string, expires_at: string}> $rows */
+            // Aeltere Apps kennen keine Kurzlinks: Sie wuerden einen QR-Code mit
+            // dem nackten Code zeigen, der nicht zum Beitritt fuehrt.
+            $shortFilter = $protocol < ClientProtocol::SHORT_LINKS ? ' AND short_id IS NULL' : '';
+
+            /** @var list<array{code: string, can_check: mixed, can_add: mixed, can_edit: mixed, created_at: string, expires_at: string, short_id: string|null}> $rows */
             $rows = $connection->fetchAllAssociative(
                 <<<'SQL'
-                    SELECT code, can_check, can_add, can_edit, created_at, expires_at
+                    SELECT code, can_check, can_add, can_edit, created_at, expires_at, short_id
                     FROM list_invite
                     WHERE list_id = :list AND redeemed_by_id IS NULL AND expires_at > :now
-                    ORDER BY created_at, code
-                    SQL,
+                    SQL . $shortFilter . ' ORDER BY created_at, code',
                 ['list' => $listId, 'now' => self::timestamp($now)],
             );
 
@@ -123,7 +184,7 @@ final class ShareService
             $code = $connection->fetchOne(
                 <<<'SQL'
                     SELECT code FROM list_invite
-                    WHERE list_id = :list AND redeemed_by_id IS NULL AND can_check AND can_add AND can_edit
+                    WHERE list_id = :list AND redeemed_by_id IS NULL AND short_id IS NULL AND can_check AND can_add AND can_edit
                     ORDER BY created_at DESC, code
                     LIMIT 1
                     SQL,
@@ -174,16 +235,15 @@ final class ShareService
      * seinem eigenen Kontoschluessel verpackt ($wrappedKey). Den Schluessel selbst
      * hat es aus dem Link-Fragment; der Server sieht ihn nie.
      *
-     * @param int $protocol was der Client kann (ClientProtocol)
+     * [$viaShortLink]: Eine Einladung mit Kurzlink laesst sich nur so einloesen
+     * (joinShort), nicht ueber den Code allein.
      */
-    public function join(
-        User $user,
-        string $code,
-        \DateTimeImmutable $now,
-        ?string $wrappedKey = null,
-        int $protocol = ClientProtocol::LEGACY,
-    ): string {
+    public function join(User $user, string $code, Redemption $redemption, bool $viaShortLink = false): string
+    {
         $code = self::normalize($code);
+        $now = $redemption->now;
+        $wrappedKey = $redemption->wrappedKey;
+        $protocol = $redemption->protocol;
 
         return $this->transactional(function (Connection $connection) use (
             $user,
@@ -191,6 +251,7 @@ final class ShareService
             $now,
             $wrappedKey,
             $protocol,
+            $viaShortLink,
         ): string {
             // Die exklusive Sperre serialisiert auch das Einloesen: Zwei Konten
             // koennen dieselbe Einladung nicht beide verbrauchen.
@@ -198,6 +259,11 @@ final class ShareService
             $userId = $user->getId()->toRfc4122();
 
             $invite = $this->findInvite($connection, $code);
+            // Ein Kurzlink laesst sich nur mit dem Nachweis aus seinem Geheimnis
+            // einloesen (joinShort), nicht ueber den Code allein.
+            if (null !== $invite['short_id'] && !$viaShortLink) {
+                throw ApiProblemException::notFound('Unbekannter oder nicht mehr gueltiger Teilen-Code.');
+            }
             $listId = $invite['list_id'];
             $audience = $this->access->forLists([$listId])[$listId];
             $states = $this->access->encryptionStates([$audience->owner, $userId]);
@@ -234,7 +300,8 @@ final class ShareService
                 $userId,
                 new Membership($now, $encrypted ? $wrappedKey : null, $permissions),
             );
-            $connection->executeStatement('UPDATE list_invite SET redeemed_by_id = :user, redeemed_at = :now WHERE code = :code', [
+            // Das Paeckchen eines Kurzlinks wird nicht mehr gebraucht.
+            $connection->executeStatement('UPDATE list_invite SET redeemed_by_id = :user, redeemed_at = :now, sealed = NULL WHERE code = :code', [
                 'user' => $userId,
                 'now' => self::timestamp($now),
                 'code' => $code,
@@ -246,14 +313,14 @@ final class ShareService
     }
 
     /**
-     * @return array{list_id: string, can_check: mixed, can_add: mixed, can_edit: mixed, expires_at: string, redeemed_by_id: string|null}
+     * @return array{list_id: string, can_check: mixed, can_add: mixed, can_edit: mixed, expires_at: string, redeemed_by_id: string|null, short_id: string|null}
      */
     private function findInvite(Connection $connection, string $code): array
     {
-        /** @var array{list_id: string, can_check: mixed, can_add: mixed, can_edit: mixed, expires_at: string, redeemed_by_id: string|null}|false $invite */
+        /** @var array{list_id: string, can_check: mixed, can_add: mixed, can_edit: mixed, expires_at: string, redeemed_by_id: string|null, short_id: string|null}|false $invite */
         $invite = '' === $code
             ? false
-            : $connection->fetchAssociative('SELECT list_id, can_check, can_add, can_edit, expires_at, redeemed_by_id FROM list_invite WHERE code = :code', [
+            : $connection->fetchAssociative('SELECT list_id, can_check, can_add, can_edit, expires_at, redeemed_by_id, short_id FROM list_invite WHERE code = :code', [
                 'code' => $code,
             ]);
         if (false === $invite) {
@@ -264,10 +331,33 @@ final class ShareService
     }
 
     /**
+     * Die Einladung zu einem Kurzlink, wenn der Nachweis stimmt. Unbekannte
+     * Kennung und falscher Nachweis sind von aussen nicht zu unterscheiden.
+     *
+     * @return array{code: string, expires_at: string, redeemed_by_id: string|null, sealed: string|null, proof_hash: string|null}
+     */
+    private function findShortInvite(Connection $connection, string $shortId, string $proof): array
+    {
+        /** @var array{code: string, expires_at: string, redeemed_by_id: string|null, sealed: string|null, proof_hash: string|null}|false $row */
+        $row = $connection->fetchAssociative('SELECT code, expires_at, redeemed_by_id, sealed, proof_hash FROM list_invite WHERE short_id = :id', [
+            'id' => ShortLink::normalizeId($shortId),
+        ]);
+        if (
+            false === $row
+            || null === $row['proof_hash']
+            || !hash_equals($row['proof_hash'], ShortLink::hash($proof))
+        ) {
+            throw ApiProblemException::notFound('Unbekannter oder nicht mehr gueltiger Link.');
+        }
+
+        return $row;
+    }
+
+    /**
      * Laesst sich die Einladung von einem neuen Konto einloesen? Liefert dann
      * die Rechte, die das Mitglied bekommt.
      *
-     * @param array{list_id: string, can_check: mixed, can_add: mixed, can_edit: mixed, expires_at: string, redeemed_by_id: string|null} $invite
+     * @param array{list_id: string, can_check: mixed, can_add: mixed, can_edit: mixed, expires_at: string, redeemed_by_id: string|null, short_id: string|null} $invite
      */
     private static function redeemable(array $invite, \DateTimeImmutable $now, int $protocol): Permissions
     {
@@ -509,6 +599,7 @@ final class ShareService
         string $listId,
         Permissions $permissions,
         \DateTimeImmutable $now,
+        ?ShortLink $short = null,
     ): Invite {
         $code = '';
         $bytes = random_bytes(self::CODE_LENGTH);
@@ -519,8 +610,8 @@ final class ShareService
         $expiresAt = $now->add(new \DateInterval(SyncLimits::INVITE_TTL));
 
         $connection->executeStatement(<<<'SQL'
-            INSERT INTO list_invite (code, list_id, can_check, can_add, can_edit, created_at, expires_at)
-            VALUES (:code, :list, :check, :add, :edit, :now, :expires)
+            INSERT INTO list_invite (code, list_id, can_check, can_add, can_edit, created_at, expires_at, short_id, proof_hash, sealed)
+            VALUES (:code, :list, :check, :add, :edit, :now, :expires, :short, :proof, :sealed)
             SQL, [
             'code' => $code,
             'list' => $listId,
@@ -529,9 +620,12 @@ final class ShareService
             'edit' => $permissions->edit,
             'now' => self::timestamp($now),
             'expires' => self::timestamp($expiresAt),
+            'short' => $short?->id,
+            'proof' => $short?->proofHash(),
+            'sealed' => $short?->sealed,
         ], ['check' => ParameterType::BOOLEAN, 'add' => ParameterType::BOOLEAN, 'edit' => ParameterType::BOOLEAN]);
 
-        return new Invite($code, $permissions, $now, $expiresAt);
+        return new Invite($code, $permissions, $now, $expiresAt, $short?->id);
     }
 
     /**
@@ -546,7 +640,7 @@ final class ShareService
     }
 
     /**
-     * @param array{code: string, can_check: mixed, can_add: mixed, can_edit: mixed, created_at: string, expires_at: string} $row
+     * @param array{code: string, can_check: mixed, can_add: mixed, can_edit: mixed, created_at: string, expires_at: string, short_id: string|null} $row
      */
     private static function invite(array $row): Invite
     {
@@ -555,6 +649,7 @@ final class ShareService
             Permissions::fromRow($row),
             new \DateTimeImmutable($row['created_at']),
             new \DateTimeImmutable($row['expires_at']),
+            $row['short_id'],
         );
     }
 

@@ -43,6 +43,12 @@ message = "Parameter list is too long."
 count = 1
 
 [[issues]]
+file = "src/Entity/ListInvite.php"
+code = "too-many-properties"
+message = "Class has too many properties."
+count = 1
+
+[[issues]]
 file = "src/Entity/ShoppingItem.php"
 code = "too-many-properties"
 message = "Class has too many properties."

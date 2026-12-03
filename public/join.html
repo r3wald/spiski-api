@@ -30,6 +30,8 @@
       }
     }
     * { box-sizing: border-box; }
+    /* Sonst ueberstimmt z. B. display: flex das hidden-Attribut. */
+    [hidden] { display: none !important; }
     html { background: var(--bg); }
     body {
       margin: 0;

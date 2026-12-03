@@ -28,6 +28,13 @@ final class ClientProtocol
      */
     public const PERMISSIONS = 3;
 
+    /**
+     * Ab hier kennt der Client Kurzlinks (CLAUDE.md 16). Aeltere Clients sehen
+     * Kurzlink-Einladungen nicht in der Liste der offenen Einladungen: Ihr
+     * Code allein fuehrt nicht zum Beitritt.
+     */
+    public const SHORT_LINKS = 4;
+
     private function __construct() {}
 
     public static function fromRequest(Request $request): int

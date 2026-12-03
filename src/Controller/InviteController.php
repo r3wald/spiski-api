@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Encryption\ClientProtocol;
 use App\Entity\User;
 use App\Exception\ApiProblemException;
 use App\Http\JsonBody;
 use App\Sharing\Invite;
 use App\Sharing\Permissions;
 use App\Sharing\ShareService;
+use App\Sharing\ShortLink;
 use App\Sync\SyncLimits;
 use OpenApi\Attributes as OA;
 use Symfony\Component\Clock\ClockInterface;
@@ -34,7 +36,9 @@ final class InviteController
 
     #[Route('/v1/lists/{id}/invites', name: 'v1_list_invite_create', methods: ['POST'])]
     #[OA\Post(summary: 'Einladung erstellen', description: <<<'TEXT'
-        Legt eine Einladung mit den gewaehlten Rechten an. Nur der Besitzer. Der Link gilt **einmal**: Das erste Konto, das ihn einloest, wird Mitglied mit diesen Rechten. Offene Einladungen verfallen nach 7 Tagen.
+        Legt eine Einladung mit den gewaehlten Rechten an. Nur der Besitzer. Der Link gilt **einmal**: Das erste Konto, das ihn einloest, wird Mitglied mit diesen Rechten. Offene Einladungen verfallen nach 24 Stunden.
+
+        Mit `short` entsteht ein **Kurzlink** (`https://<host>/j#<Kennung><Geheimnis>`): Die App erzeugt Kennung und Geheimnis, schickt aber nur die Kennung, einen Nachweis und das verschluesselte Paeckchen (Listenschluessel und Listen-ID). Eingeloest wird ueber `/v1/short-invites/{shortId}`; der Code allein reicht dann nicht.
 
         Lesen darf jedes Mitglied; die drei Rechte sind frei kombinierbar. Fehlende Felder gelten als `true`.
         TEXT, tags: ['Sharing'])]
@@ -62,7 +66,7 @@ final class InviteController
     )]
     #[OA\Response(
         response: 409,
-        description: 'Mitglieder und offene Einladungen erreichen zusammen die Grenze von 20',
+        description: 'Mitglieder und offene Einladungen erreichen zusammen die Grenze von 20, oder die Kurzlink-Kennung ist schon vergeben (neu wuerfeln)',
         content: new OA\JsonContent(ref: '#/components/schemas/Problem'),
     )]
     public function createInvite(string $id, Request $request, #[CurrentUser] User $user): JsonResponse
@@ -72,6 +76,7 @@ final class InviteController
             $this->listId($id),
             $this->permissions($request),
             $this->clock->now(),
+            $this->shortLink($request),
         );
 
         return new JsonResponse($this->inviteResponse($request, $invite), Response::HTTP_CREATED);
@@ -101,7 +106,12 @@ final class InviteController
     )]
     public function invites(string $id, Request $request, #[CurrentUser] User $user): JsonResponse
     {
-        $invites = $this->shares->invites($user, $this->listId($id), $this->clock->now());
+        $invites = $this->shares->invites(
+            $user,
+            $this->listId($id),
+            $this->clock->now(),
+            ClientProtocol::fromRequest($request),
+        );
 
         return new JsonResponse(['invites' => array_map(fn(Invite $invite): array => $this->inviteResponse(
             $request,
@@ -154,6 +164,16 @@ final class InviteController
         return new Permissions($flags[0], $flags[1], $flags[2]);
     }
 
+    /**
+     * Optionaler Kurzlink `{"short": {"id", "proof", "sealed"}}` (CLAUDE.md 16).
+     */
+    private function shortLink(Request $request): ?ShortLink
+    {
+        $body = JsonBody::of($request);
+
+        return null === ($body['short'] ?? null) ? null : ShortLink::fromRequest($body['short']);
+    }
+
     private function listId(string $id): string
     {
         if (!Uuid::isValid($id)) {
@@ -170,9 +190,12 @@ final class InviteController
     {
         $utc = new \DateTimeZone('UTC');
 
+        // Kurzlink: Kennung und Geheimnis haengt die App hinter `#` an; der
+        // Server kennt das Geheimnis nicht.
         return [
             'code' => $invite->code,
-            'url' => $request->getSchemeAndHttpHost() . '/join/' . $invite->code,
+            'url' => $request->getSchemeAndHttpHost() . (null === $invite->shortId ? '/join/' . $invite->code : '/j'),
+            'shortId' => $invite->shortId,
             'createdAt' => $invite->createdAt->setTimezone($utc)->format(SyncLimits::TIMESTAMP_FORMAT),
             'expiresAt' => $invite->expiresAt->setTimezone($utc)->format(SyncLimits::TIMESTAMP_FORMAT),
             'canCheck' => $invite->permissions->check,

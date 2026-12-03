@@ -75,6 +75,19 @@
 		file_server
 	}
 
+	# Kurzlink (CLAUDE.md 16): /j#<Kennung><Geheimnis>. Alles hinter der Raute
+	# bleibt im Browser; hier kommt nur /j an. Mit installierter App oeffnet
+	# Android ihn direkt, sonst diese Anleitung.
+	handle /j {
+		rewrite * /j.html
+		header {
+			Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'"
+			Referrer-Policy "no-referrer"
+			Cache-Control "no-store"
+		}
+		file_server
+	}
+
 	# Web-App (Flutter, `make build-web` im App-Projekt). Pfade ohne Datei
 	# (/app/list/…, /app/join/…) liefern index.html, den Rest routet die App.
 	# 'wasm-unsafe-eval' braucht CanvasKit; Flutter laedt fehlende Schriften

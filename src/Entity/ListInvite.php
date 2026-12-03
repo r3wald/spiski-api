@@ -58,6 +58,25 @@ class ListInvite
     #[ORM\Column(type: DateTimeMsType::NAME, nullable: true)]
     private ?\DateTimeImmutable $redeemedAt = null;
 
+    /**
+     * Kurzlink (CLAUDE.md 16): Kennung aus dem Link, `null` bei langen Links.
+     * Eine Einladung mit Kennung laesst sich nur ueber Kennung und Nachweis
+     * einloesen, nicht ueber den Code.
+     */
+    #[ORM\Column(length: 8, unique: true, nullable: true)]
+    private ?string $shortId = null;
+
+    /** SHA-256 (hex) des Nachweises aus dem Geheimnis des Kurzlinks. */
+    #[ORM\Column(length: 64, nullable: true)]
+    private ?string $proofHash = null;
+
+    /**
+     * Listenschluessel und Listen-ID, mit einem aus dem Geheimnis abgeleiteten
+     * Schluessel verschluesselt. Wird beim Einloesen geleert.
+     */
+    #[ORM\Column(length: 256, nullable: true)]
+    private ?string $sealed = null;
+
     public function __construct(
         string $code,
         ShoppingList $list,
@@ -113,5 +132,20 @@ class ListInvite
     public function getRedeemedAt(): ?\DateTimeImmutable
     {
         return $this->redeemedAt;
+    }
+
+    public function getShortId(): ?string
+    {
+        return $this->shortId;
+    }
+
+    public function getProofHash(): ?string
+    {
+        return $this->proofHash;
+    }
+
+    public function getSealed(): ?string
+    {
+        return $this->sealed;
     }
 }

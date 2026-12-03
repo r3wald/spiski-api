@@ -356,6 +356,60 @@ nelmio_api_doc:
                         canCheck: { type: boolean, default: true, description: Darf abhaken. }
                         canAdd: { type: boolean, default: true, description: Darf Eintraege hinzufuegen. }
                         canEdit: { type: boolean, default: true, description: Darf Eintraege bearbeiten. }
+                        short:
+                            $ref: '#/components/schemas/ShortLink'
+
+                ShortLink:
+                    type: object
+                    description: >
+                        Kurzlink `https://<host>/j#<Kennung><Geheimnis>`. Die App erzeugt Kennung
+                        (8 Zeichen) und Geheimnis (12 Zeichen) und leitet aus dem Geheimnis mit
+                        PBKDF2 zwei Werte ab. Der Server bekommt nur die Kennung, den Nachweis und
+                        das damit verschluesselte Paeckchen; das Geheimnis sieht er nie.
+                    properties:
+                        id:
+                            type: string
+                            pattern: '^[0-9A-HJKMNP-TV-Z]{8}$'
+                            description: Kennung, Crockford-Base32 (40 Bit).
+                        proof:
+                            type: string
+                            pattern: '^[A-Za-z0-9_-]{43}$'
+                            description: Nachweis der Kenntnis des Geheimnisses, 32 Byte base64url. Der Server speichert nur den SHA-256.
+                        sealed:
+                            type: string
+                            maxLength: 256
+                            pattern: '^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$'
+                            description: Listenschluessel und Listen-ID, mit dem anderen abgeleiteten Wert verschluesselt.
+                    required: [id, proof, sealed]
+
+                ShortInviteProof:
+                    type: object
+                    properties:
+                        proof:
+                            type: string
+                            pattern: '^[A-Za-z0-9_-]{43}$'
+                    required: [proof]
+
+                ShortInvitePackage:
+                    type: object
+                    properties:
+                        sealed:
+                            type: string
+                            description: Das verschluesselte Paeckchen aus `ShortLink.sealed`.
+                    required: [sealed]
+
+                ShortInviteJoin:
+                    type: object
+                    properties:
+                        proof:
+                            type: string
+                            pattern: '^[A-Za-z0-9_-]{43}$'
+                        wrappedKey:
+                            type: string
+                            maxLength: 256
+                            pattern: '^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$'
+                            description: Listenschluessel aus dem Paeckchen, mit dem eigenen Kontoschluessel verpackt.
+                    required: [proof, wrappedKey]
 
                 Invite:
                     type: object
@@ -369,15 +423,22 @@ nelmio_api_doc:
                             type: string
                             format: uri
                             example: 'https://spiski.r3wald.net/join/K3M9QZ7T2B8XWPRC4N6DHJFA'
+                            description: >
+                                Langer Link `/join/<code>`, bei einem Kurzlink nur `https://<host>/j`
+                                (die App haengt `#<Kennung><Geheimnis>` an).
+                        shortId:
+                            type: string
+                            nullable: true
+                            description: Kennung des Kurzlinks, `null` bei langen Links.
                         createdAt: { type: string, format: date-time }
                         expiresAt:
                             type: string
                             format: date-time
-                            description: Bis dahin laesst sich die Einladung einloesen (7 Tage).
+                            description: Bis dahin laesst sich die Einladung einloesen (24 Stunden).
                         canCheck: { type: boolean }
                         canAdd: { type: boolean }
                         canEdit: { type: boolean }
-                    required: [code, url, createdAt, expiresAt, canCheck, canAdd, canEdit]
+                    required: [code, url, shortId, createdAt, expiresAt, canCheck, canAdd, canEdit]
 
                 InviteList:
                     type: object
@@ -450,7 +511,7 @@ nelmio_api_doc:
                         database: { type: string, enum: [up, down] }
                         version:
                             type: string
-                            example: '1.2.0'
+                            example: '1.3.0'
                             description: Version der API (wie in `info.version` dieser Beschreibung).
                     required: [status, database, version]
         security:
