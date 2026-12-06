@@ -319,6 +319,46 @@ final class AdminTest extends ApiTestCase
         self::assertSame(['Neu', 'Mittel', 'Alt'], $this->names('minAgeDays=&maxAgeDays='), 'leer = kein Filter');
     }
 
+    public function testAChangedItemCountsAsAChangeOfItsList(): void
+    {
+        $account = self::uuid();
+        $alt = self::uuid();
+        $daysAgo = static fn(int $days): string => new \DateTimeImmutable(
+            \sprintf('-%d days', $days),
+            new \DateTimeZone('UTC'),
+        )->format('Y-m-d\TH:i:s.v\Z');
+        $listChanged = $daysAgo(200);
+        $itemChanged = $daysAgo(1);
+        $otherChanged = $daysAgo(10);
+
+        $this->sync($account, [
+            'since' => 0,
+            'clientId' => self::uuid(),
+            'changes' => [
+                'lists' => [
+                    self::listRow($alt, $listChanged, 'Alt'),
+                    self::listRow(self::uuid(), $otherChanged, 'Mittel'),
+                ],
+                'items' => [self::itemRow(self::uuid(), $alt, $itemChanged, 'Neuer Eintrag')],
+            ],
+        ]);
+
+        // Die Liste selbst ist alt, ihr Eintrag aber neu: Die Uebersicht zeigt und sortiert nach dem Eintrag.
+        self::assertSame(['Alt', 'Mittel'], $this->names(''));
+        self::assertSame(['Mittel', 'Alt'], $this->names('sort=updatedAt&dir=asc'));
+        self::assertSame(['Alt'], $this->names('ageField=updated&maxAgeDays=7'));
+        self::assertSame(['Mittel'], $this->names('ageField=updated&minAgeDays=7'));
+
+        $lists = $this->listsByName($this->getLists());
+        self::assertSame($listChanged, $lists['Alt']['updatedAt']);
+        self::assertSame($itemChanged, $lists['Alt']['lastChangeAt']);
+        self::assertSame($otherChanged, $lists['Mittel']['lastChangeAt'], 'ohne Eintraege: die Liste selbst');
+
+        $detail = $this->getJson('/v1/admin/lists/' . $alt);
+        self::assertSame($listChanged, $detail['updatedAt']);
+        self::assertSame($itemChanged, $detail['lastChangeAt']);
+    }
+
     public function testSortsByTheRequestedColumn(): void
     {
         $this->seed();

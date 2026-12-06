@@ -19,7 +19,7 @@ final class AdminListQuery
     /** Zustand des Besitzerkontos (CLAUDE.md 14). */
     public const ENCRYPTION_STATES = ['plaintext', 'migrating', 'encrypted'];
 
-    /** Bezugsgroesse des Altersfilters: Anlage oder letzte Aenderung der Liste. */
+    /** Bezugsgroesse des Altersfilters: Anlage oder letzte Aenderung an Liste oder Eintraegen. */
     public const AGE_CREATED = 'created';
     public const AGE_UPDATED = 'updated';
     public const AGE_FIELDS = [self::AGE_CREATED, self::AGE_UPDATED];

@@ -38,7 +38,10 @@ export interface AdminList {
   color: number
   sortOrder: number
   createdAt: string
+  /** Letzte Aenderung der Listenzeile selbst (Name, Farbe, Loeschen). */
   updatedAt: string
+  /** Letzte Aenderung an der Liste oder einem ihrer Eintraege; danach sortiert „Geändert“. */
+  lastChangeAt: string
   deletedAt: string | null
   itemCount: number
   activeItemCount: number

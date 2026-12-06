@@ -138,8 +138,11 @@ const usersText = computed(() => {
         </dd>
         <dt>Geändert</dt>
         <dd>
-          <time :datetime="list.updatedAt">{{ formatDateTime(list.updatedAt) }}</time>
-          <span class="muted-inline">{{ relativeAge(list.updatedAt) }}</span>
+          <time :datetime="list.lastChangeAt">{{ formatDateTime(list.lastChangeAt) }}</time>
+          <span class="muted-inline">{{ relativeAge(list.lastChangeAt) }}</span>
+          <span v-if="list.lastChangeAt !== list.updatedAt" class="muted-inline">
+            · an einem Eintrag; die Liste selbst {{ formatDateTime(list.updatedAt) }}
+          </span>
         </dd>
         <template v-if="list.deletedAt">
           <dt>Gelöscht</dt>
@@ -177,6 +180,10 @@ const usersText = computed(() => {
           <span v-if="item.isChecked" class="tag">erledigt</span>
           <span v-if="item.movedAt" class="tag">verschoben</span>
           <span v-if="item.deletedAt" class="tag danger">archiviert {{ formatDateTime(item.deletedAt) }}</span>
+          <!-- Auch bei verschluesselten Eintraegen sichtbar: dass und wann sich etwas geaendert hat. -->
+          <time class="changed" :datetime="item.updatedAt" :title="`Geändert ${item.updatedAt}`">
+            geändert {{ formatDateTime(item.updatedAt) }}
+          </time>
           <button v-if="!item.deletedAt" type="button" class="link danger-text delete" @click="pending = { kind: 'item', item }">
             Löschen<span class="visually-hidden">: {{ item.encrypted ? 'verschlüsselter Eintrag' : itemText(item) }}</span>
           </button>

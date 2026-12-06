@@ -111,6 +111,9 @@ li.item.done .label { color: var(--muted); }
 li.item.archived .label { text-decoration: line-through; color: var(--muted); }
 li.item .delete { margin-left: auto; }
 .note-text { flex-basis: 100%; padding-left: 26px; font-size: .85rem; color: var(--muted); }
+/* Aenderungszeit eines Eintrags: dezent, rechts vor dem Loeschen-Knopf. */
+li.item .changed { margin-left: auto; font-size: .75rem; color: var(--muted); white-space: nowrap; }
+li.item .changed + .delete { margin-left: 0; }
 
 .login { max-width: 32rem; margin: 32px auto; }
 .login form { display: flex; flex-direction: column; gap: 8px; }

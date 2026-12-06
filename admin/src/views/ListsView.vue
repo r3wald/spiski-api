@@ -240,8 +240,8 @@ const ageOptions = Object.entries(AGES) as [Age, { label: string }][]
             <span class="sub">{{ relativeAge(list.createdAt) }}</span>
           </td>
           <td>
-            <time :datetime="list.updatedAt" :title="list.updatedAt">{{ formatDateTime(list.updatedAt) }}</time>
-            <span class="sub">{{ relativeAge(list.updatedAt) }}</span>
+            <time :datetime="list.lastChangeAt" :title="list.lastChangeAt">{{ formatDateTime(list.lastChangeAt) }}</time>
+            <span class="sub">{{ relativeAge(list.lastChangeAt) }}</span>
           </td>
           <td>
             <span v-if="list.deletedAt" class="status deleted">gelöscht</span>

@@ -133,11 +133,11 @@ HTTP-Status ist `503` bei `down`, sonst `200` – ein externer Monitor muss nur 
 
 `/admin/` ist eine eigenständige **Vue-Anwendung** (Vue 3, Vue Router, TypeScript, Vite) ohne Symfony-Integration. Die Quellen liegen in `admin/`, der Build landet in `public/admin/` und wird von Caddy statisch ausgeliefert (ohne PHP). Ihre Daten holt sie über die JSON-Schnittstelle `/v1/admin`.
 
-- **Übersicht** aller Listen aller Accounts: Name und Farbe, Account-Kürzel und Verschlüsselungszustand des Kontos, **Zugriff** (ob und mit wie vielen Nutzern geteilt), Einträge (aktiv / gesamt), Erstellt, Geändert (lokale Zeit, dazu das Alter) und Status.
+- **Übersicht** aller Listen aller Accounts: Name und Farbe, Account-Kürzel und Verschlüsselungszustand des Kontos, **Zugriff** (ob und mit wie vielen Nutzern geteilt), Einträge (aktiv / gesamt), Erstellt, Geändert (lokale Zeit, dazu das Alter) und Status. **Geändert** ist die letzte Änderung an der Liste **oder einem ihrer Einträge**: Den Inhalt verschlüsselter Listen sieht man nicht, eine Änderung aber schon.
 - **Sortierung** per Klick auf die Spaltenköpfe (Liste, Account, Zugriff, Einträge, Erstellt, Geändert; erneuter Klick dreht die Richtung). Verschlüsselte Listen stehen beim Sortieren nach Namen immer am Ende.
 - **Filter:** Suche (Listenname oder Account-Kürzel), **Status** (alle / aktiv / gelöscht), **Eigentümer** (Drop-down mit allen Accounts, denen eine Liste gehört, samt Zahl ihrer Listen; ein Klick auf ein Kürzel in der Tabelle setzt den Filter ebenfalls), Verschlüsselung des Kontos und **Alter** (jünger als 1/7/30 Tage, älter als 30/90/365 Tage), gemessen an der Erstellung oder der letzten Änderung.
 - Filter, Sortierung und Seite stehen in der URL: Neuladen, Zurück und Links auf eine gefilterte Ansicht funktionieren.
-- **Detailseite** je Liste (`/admin/lists/{id}`): alle Felder, Zahl der Listen desselben Accounts (mit Link auf die gefilterte Übersicht), Teilen-Zustand und alle Einträge (Menge, Einheit, Name wie in der App, Notiz, *erledigt*, *verschoben*; **archivierte** lassen sich einblenden).
+- **Detailseite** je Liste (`/admin/lists/{id}`): alle Felder (bei „Geändert“ mit dem Hinweis, wenn die letzte Änderung an einem Eintrag war), Zahl der Listen desselben Accounts (mit Link auf die gefilterte Übersicht), Teilen-Zustand und alle Einträge (Menge, Einheit, Name wie in der App, Notiz, *erledigt*, *verschoben*, Zeitpunkt der letzten Änderung; **archivierte** lassen sich einblenden).
 - **Löschen** von Listen und Einträgen auf der Detailseite, nach Bestätigung im Dialog (siehe unten).
 
 ### Entwickeln und bauen
@@ -192,12 +192,14 @@ Parameter von `GET /v1/admin/lists` (ungültige Werte: `422`):
 | `owner` | Anfang des Account-Kürzels, 1–12 Hex-Zeichen |
 | `encryption` | Zustand des Besitzerkontos: `plaintext`, `migrating`, `encrypted` |
 | `minAgeDays`, `maxAgeDays` | nur Listen, die mindestens bzw. höchstens so viele Tage alt sind (0–36500, leer = ohne Grenze) |
-| `ageField` | Bezug des Alters: `created` (Standard) oder `updated` (letzte Änderung) |
-| `sort` | `updatedAt` (Standard), `createdAt`, `name`, `owner`, `items` (aktive Einträge), `users` (Mitglieder) |
+| `ageField` | Bezug des Alters: `created` (Standard) oder `updated` (letzte Änderung an Liste oder Einträgen, `lastChangeAt`) |
+| `sort` | `updatedAt` (Standard; nach `lastChangeAt`), `createdAt`, `name`, `owner`, `items` (aktive Einträge), `users` (Mitglieder) |
 | `dir` | `desc` (Standard) oder `asc` |
 | `includeItems=1` | die Einträge jeder Liste unter `items` mitliefern |
 | `includeArchivedItems=1` | dabei auch archivierte Einträge |
 | `limit`, `offset` | Seitengröße (Standard 100, höchstens 500; die Oberfläche nimmt 50) und Versatz |
+
+**Geändert.** Jede Liste trägt `updatedAt` (die Liste selbst: Name, Farbe, Position, Löschen) und `lastChangeAt` (das spätere von `updatedAt` und der jüngsten Änderung eines ihrer Einträge, archivierte eingeschlossen). Spalte, Sortierung und Altersfilter nehmen `lastChangeAt`; wer einen Eintrag abhakt, ändert die Liste selbst nämlich nicht.
 
 **Zugriff / Teilen.** Geteilt heißt: mindestens ein Mitglied (wie auf der Statusseite). Zugriff haben **Besitzer + Mitglieder**: „geteilt · 3 Nutzer, Besitzer + 2 Mitglieder". Sind Einladungen offen, steht dahinter „· 2 offen" bzw. ohne Mitglied „2 Einladungen offen, noch niemand beigetreten". Die Codes selbst werden **nie** ausgeliefert: Wer einen kennt, kann der Liste beitreten. Im JSON stehen dazu pro Liste `shared`, `memberCount` (ohne Besitzer), `userCount` (Besitzer + Mitglieder) und `openInvites` (offene, nicht abgelaufene Einladungen).
 
